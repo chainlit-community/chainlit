@@ -3,6 +3,7 @@ import json
 import logging
 import time
 from datetime import datetime
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import asyncpg  # type: ignore
@@ -11,6 +12,8 @@ import pytest
 import chainlit.data.chainlit_data_layer as cdl
 from chainlit.data.chainlit_data_layer import ChainlitDataLayer
 from chainlit.data.dynamodb import DynamoDBDataLayer
+from chainlit.data.storage_clients.base import BaseStorageClient
+from chainlit.element import Element, File, Image, Pdf
 
 
 class TestConvertElementRowToDict:
@@ -231,6 +234,114 @@ async def test_chainlit_get_thread_tolerates_storage_read_url_error():
     assert thread is not None
     assert [e["id"] for e in thread["elements"]] == ["elem-1"]
     assert thread["elements"][0]["url"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "element_type,mime", [(Image, "image/png"), (Pdf, "application/pdf")]
+)
+async def test_create_element_uses_inline_disposition_for_browser_rendered_types(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_chainlit_context,
+    mock_storage_client: BaseStorageClient,
+    element_type: type[Element],
+    mime: str,
+):
+    data_layer = ChainlitDataLayer(
+        database_url="postgresql://test",
+        storage_client=mock_storage_client,
+        show_logger=False,
+    )
+    monkeypatch.setattr(
+        data_layer, "execute_query", AsyncMock(return_value=[{"id": "existing"}])
+    )
+
+    async with mock_chainlit_context:
+        element = element_type(
+            name="rendered-element",
+            content=b"content",
+            for_id="test-step",
+            mime=mime,
+        )
+        await data_layer.create_element(element)
+
+    upload_file = cast(AsyncMock, mock_storage_client.upload_file)
+    upload_file.assert_awaited_once()
+    upload_call = upload_file.await_args
+    assert upload_call is not None
+    assert upload_call.kwargs["content_disposition"] == (
+        'inline; filename="rendered-element"'
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_element_does_not_inline_svg_even_for_image_type(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_chainlit_context,
+    mock_storage_client: BaseStorageClient,
+):
+    """An "image" element whose actual content is SVG must never be served
+    inline (CVE-2026-110699): the SVG mime type can run script, regardless
+    of the element's type. See chainlit.file_serving.is_active_document and
+    Element.get_content_disposition.
+    """
+    data_layer = ChainlitDataLayer(
+        database_url="postgresql://test",
+        storage_client=mock_storage_client,
+        show_logger=False,
+    )
+    monkeypatch.setattr(
+        data_layer, "execute_query", AsyncMock(return_value=[{"id": "existing"}])
+    )
+
+    async with mock_chainlit_context:
+        element = Image(
+            name="logo.svg",
+            content=b"<svg></svg>",
+            for_id="test-step",
+            mime="image/svg+xml",
+        )
+        await data_layer.create_element(element)
+
+    upload_file = cast(AsyncMock, mock_storage_client.upload_file)
+    upload_file.assert_awaited_once()
+    upload_call = upload_file.await_args
+    assert upload_call is not None
+    assert upload_call.kwargs["content_disposition"] == (
+        'attachment; filename="logo.svg"'
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_element_preserves_attachment_disposition_for_generic_files(
+    monkeypatch: pytest.MonkeyPatch,
+    mock_chainlit_context,
+    mock_storage_client: BaseStorageClient,
+):
+    data_layer = ChainlitDataLayer(
+        database_url="postgresql://test",
+        storage_client=mock_storage_client,
+        show_logger=False,
+    )
+    monkeypatch.setattr(
+        data_layer, "execute_query", AsyncMock(return_value=[{"id": "existing"}])
+    )
+
+    async with mock_chainlit_context:
+        element = File(
+            name="report.txt",
+            content=b"content",
+            for_id="test-step",
+        )
+        await data_layer.create_element(element)
+
+    upload_file = cast(AsyncMock, mock_storage_client.upload_file)
+    upload_file.assert_awaited_once()
+    upload_call = upload_file.await_args
+    assert upload_call is not None
+    assert upload_call.kwargs["content_disposition"] == (
+        'attachment; filename="report.txt"'
+    )
 
 
 @pytest.mark.asyncio

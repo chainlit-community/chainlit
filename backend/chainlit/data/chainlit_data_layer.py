@@ -332,15 +332,16 @@ class ChainlitDataLayer(BaseDataLayer):
                     path = f"files/{element.id}"
 
                 # Normalized type; script-capable types are stored as
-                # downloads (CVE-2026-110699). Every file stays a download, as
-                # before.
+                # downloads (CVE-2026-110699). A type the script-free inline
+                # allowlist covers is served inline (#24); every other file
+                # stays a download, as before.
                 await upload_element_file(
                     self.storage_client,
                     object_key=path,
                     data=content,
                     mime=element.mime,
                     filename=element.name,
-                    safe_disposition="attachment",
+                    safe_disposition=element.get_content_disposition() or "attachment",
                     always_passed_disposition=True,
                 )
 

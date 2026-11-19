@@ -275,13 +275,15 @@ class DynamoDBDataLayer(BaseDataLayer):
         file_object_key = f"{user_folder}/{element.thread_id}/{element.id}"
 
         # Normalized type; script-capable types are stored as attachments
-        # (CVE-2026-110699). Others keep no disposition, as before.
+        # (CVE-2026-110699). A type the script-free inline allowlist covers
+        # is served inline (#24); others keep no disposition, as before.
         uploaded_file = await upload_element_file(
             self.storage_provider,
             object_key=file_object_key,
             data=content,
             mime=element.mime,
             filename=element.name,
+            safe_disposition=element.get_content_disposition(),
         )
         if not uploaded_file:
             raise ValueError(

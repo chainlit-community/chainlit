@@ -13,6 +13,7 @@ from chainlit.element import (
     File,
     Image,
     Pdf,
+    Plotly,
     Task,
     TaskList,
     TaskStatus,
@@ -179,6 +180,48 @@ class TestElementBase:
         assert Element.infer_type_from_mime("application/x-audio-ish") == "file"
         assert Element.infer_type_from_mime("IMAGE/PNG") == "image"
         assert Element.infer_type_from_mime("image/svg+xml") == "image"
+
+    @pytest.mark.parametrize(
+        "element_type,mime",
+        [
+            (Image, "image/png"),
+            (Pdf, "application/pdf"),
+            (Audio, "audio/mpeg"),
+            (Video, "video/mp4"),
+        ],
+    )
+    async def test_browser_rendered_element_content_disposition(
+        self, mock_chainlit_context, element_type: type[Element], mime: str
+    ):
+        async with mock_chainlit_context:
+            element = element_type(content=b"content", mime=mime)
+            assert element.get_content_disposition() == "inline"
+
+    async def test_browser_rendered_element_content_disposition_still_checks_mime(
+        self, mock_chainlit_context
+    ):
+        """An "image" element is one of the `_BROWSER_RENDERED_TYPES`, but
+        that alone does not grant `"inline"`: an uploaded SVG can run
+        script, so `chainlit.file_serving`'s policy still downloads it
+        (CVE-2026-110699), whatever the element's type."""
+        async with mock_chainlit_context:
+            element = Image(content=b"<svg></svg>", mime="image/svg+xml")
+            assert element.get_content_disposition() is None
+
+    @pytest.mark.parametrize("element_type", [Text, File])
+    async def test_non_browser_rendered_element_content_disposition(
+        self, mock_chainlit_context, element_type: type[Element]
+    ):
+        async with mock_chainlit_context:
+            element = element_type(content="content", mime="text/plain")
+            assert element.get_content_disposition() is None
+
+    async def test_plotly_element_content_disposition(self, mock_chainlit_context):
+        from plotly import graph_objects as go
+
+        async with mock_chainlit_context:
+            element = Plotly(figure=go.Figure())
+            assert element.get_content_disposition() is None
 
 
 @pytest.mark.asyncio
