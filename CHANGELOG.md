@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The `tests` extra no longer installs `transformers` and no longer lists `tenacity` itself (it is still installed through other dependencies). Packages that only `transformers` required are no longer installed either: `huggingface-hub`, `tokenizers`, `safetensors`, `hf-xet`, `filelock`, `typer`, `rich`, `shellingham`, `markdown-it-py` and `mdurl`. The `mypy` extra no longer installs `types-requests`. Chainlit never imported any of them; if your own tests or type checks relied on getting them through these extras, add them to your own dependencies.
+- `@chainlit/react-client` no longer depends on `jwt-decode`, which it did not use. If your app imports `jwt-decode` without declaring it, add it to your own `package.json`.
+
 ## [3.0.0] - 2026-11-24
 
 ### Added
