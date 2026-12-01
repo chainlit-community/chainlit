@@ -1038,6 +1038,10 @@ def test_upload_through_real_socket_session(
             params={"session_id": session_id},
         )
         assert response.status_code == expected_status
+        # Only the config follows the fallback profile: the session keeps
+        # the profile the client requested, also when persisted.
+        assert session.chat_profile == chat_profile
+        assert session.to_persistable()["chat_profile"] == chat_profile
     finally:
         ws_sessions_id.pop(session_id, None)
         ws_sessions_sid.pop("sid-" + session_id, None)

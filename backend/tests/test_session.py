@@ -1184,7 +1184,8 @@ class TestResolveSessionConfig:
 
     @pytest.mark.asyncio
     async def test_app_decorators_on_the_callback_still_run(self, test_config):
-        """Only `wrap_user_function`'s layer is skipped."""
+        """The app's own decorators around the callback run, as they do for
+        `/project/settings`."""
         import functools
 
         calls = []

@@ -12,3 +12,8 @@ async def test_user_session_set_get(mock_chainlit_context, user_session):
         # Test getting session-related values
         assert user_session.get("id") == context.session.id
         assert user_session.get("env") == context.session.user_env
+
+        # The profile is the one the session holds (the one the client
+        # requested), not a value stored in the user session.
+        context.session.chat_profile = "requested-profile"
+        assert user_session.get("chat_profile") == "requested-profile"

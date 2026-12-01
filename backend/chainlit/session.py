@@ -348,9 +348,23 @@ async def resolve_session_config(
     selected chat profile's `config_overrides` applied.
 
     `/project/settings` applies the same overrides to what the UI shows, so
-    the backend must enforce them too (CVE-2026-110699). The result shares
-    the global `config.code`, so callbacks registered or reloaded later are
-    always the current ones.
+    the backend must enforce them too (CVE-2026-110699).
+
+    Requested versus effective profile: when `chat_profile` is missing or
+    not one the app offers, `select_chat_profile` falls back to the default
+    profile (else the first), and that profile's overrides decide the
+    config. Only the config follows the fallback. The session keeps the
+    requested value: `session.chat_profile` and
+    `cl.user_session.get("chat_profile")` still say `None` or the unknown
+    name, and the fallback profile's name is never written to the thread
+    metadata in its place.
+
+    Without applicable overrides the result is the global config itself.
+    With overrides it is a copy that shares the callbacks object
+    (`config.code`) current at resolution: callbacks registered on that
+    object later are visible to the session, but `reload_config()` assigns
+    a new `config.code`, which a copy made before the reload does not pick
+    up.
 
     Fails closed: if `set_chat_profiles` raises, or the overrides don't
     validate, this raises instead of returning the global config, so the
