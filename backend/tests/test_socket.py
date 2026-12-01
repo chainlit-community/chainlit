@@ -928,6 +928,7 @@ class TestResumeThreadResolvesSessionConfig:
         session.chat_profile = chat_profile
         session.language = "nl-NL"
         session.config = Mock(name="connect_config")
+        session.chat_settings = {"live": "settings"}
         return session
 
     async def _resume(self, session, monkeypatch, metadata, resolve_error=None):
@@ -942,10 +943,9 @@ class TestResumeThreadResolvesSessionConfig:
         resolve = AsyncMock(return_value=resolved, side_effect=resolve_error)
         monkeypatch.setattr("chainlit.socket.resolve_session_config", resolve)
         monkeypatch.setattr("chainlit.socket.get_data_layer", lambda: data_layer)
-        try:
-            await resume_thread(session)
-        finally:
-            user_sessions.pop(session.id, None)
+        # Stands in for the live session's data; pytest restores it at teardown.
+        monkeypatch.setitem(user_sessions, session.id, {"live": True})
+        await resume_thread(session)
         return resolve, resolved
 
     @pytest.mark.asyncio
@@ -981,9 +981,14 @@ class TestResumeThreadResolvesSessionConfig:
             await self._resume(
                 session,
                 monkeypatch,
-                {"chat_profile": "locked"},
+                {"chat_profile": "locked", "chat_settings": {"stored": True}},
                 resolve_error=ValueError("bad override"),
             )
 
+        from chainlit.user_session import user_sessions
+
         assert session.chat_profile == "open"
         assert session.config is connect_config
+        # Nothing of the thread is applied when its profile can't be resolved.
+        assert user_sessions[session.id] == {"live": True}
+        assert session.chat_settings == {"live": "settings"}

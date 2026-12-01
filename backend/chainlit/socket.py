@@ -98,18 +98,19 @@ async def resume_thread(session: WebsocketSession):
         metadata = thread.get("metadata") or {}
         if isinstance(metadata, str):
             metadata = json.loads(metadata)
-        user_sessions[session.id] = metadata.copy()
         if chat_profile := metadata.get("chat_profile"):
             if chat_profile != session.chat_profile:
                 # The resumed thread's profile replaces the one the client
                 # connected with, so its config_overrides apply from now on.
-                # Resolve first, then swap both without an await in between,
-                # so the session never pairs one profile with another's config.
+                # Resolve first: everything below is written without an await
+                # in between, so a failed resolution applies nothing and the
+                # session never pairs one profile with another's config.
                 session_config = await resolve_session_config(
                     session.user, session.language, chat_profile
                 )
                 session.chat_profile = chat_profile
                 session.config = session_config
+        user_sessions[session.id] = metadata.copy()
         if chat_settings := metadata.get("chat_settings"):
             session.chat_settings = chat_settings
 
