@@ -60,6 +60,7 @@ from chainlit.logger import logger
 from chainlit.markdown import get_markdown_str
 from chainlit.oauth_providers import get_oauth_provider
 from chainlit.secret import random_secret
+from chainlit.session import select_chat_profile
 from chainlit.types import (
     AskFileSpec,
     CallActionRequest,
@@ -872,8 +873,6 @@ async def project_settings(
     debug_url = (
         await data_layer.build_debug_url() if data_layer and config.run.debug else None
     )
-
-    from chainlit.session import select_chat_profile
 
     # Pick the profile exactly as `resolve_session_config` does for the
     # session, so a client that names no (or an unknown) profile is shown
@@ -1990,7 +1989,7 @@ async def upload_file(
         try:
             # The session's config carries its chat profile's overrides,
             # which the UI already applies (CVE-2026-110699).
-            validate_file_upload(file, spec=spec, cfg=session.get_config())
+            validate_file_upload(file, spec=spec, session_config=session.get_config())
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
@@ -2006,7 +2005,7 @@ async def upload_file(
 def validate_file_upload(
     file: UploadFile,
     spec: Optional[AskFileSpec] = None,
-    cfg: Optional[ChainlitConfig] = None,
+    session_config: Optional[ChainlitConfig] = None,
 ):
     """Validate the file upload as configured in config.features.spontaneous_file_upload or by AskFileSpec
     for a specific message.
@@ -2014,34 +2013,38 @@ def validate_file_upload(
     Args:
         file (UploadFile): The file to validate.
         spec (AskFileSpec): The file spec to validate against if any.
-        cfg (ChainlitConfig): The session's config; defaults to the global config.
+        session_config (ChainlitConfig): The config in effect for the session,
+            with its chat profile's overrides. Defaults to the global config.
     Raises:
         ValueError: If the file is not allowed.
     """
-    feature = (cfg or config).features.spontaneous_file_upload
+    effective_config = session_config if session_config is not None else config
+    feature = effective_config.features.spontaneous_file_upload
     # Without the section the UI offers no uploads, so neither does the
     # backend (CVE-2026-110699). Uploads requested by an AskFileMessage
     # (`spec`) are validated against that message's own spec.
     if not spec and (feature is None or not feature.enabled):
         raise ValueError("File upload is not enabled")
 
-    validate_file_mime_type(file, spec, cfg)
-    validate_file_size(file, spec, cfg)
+    validate_file_mime_type(file, spec, session_config)
+    validate_file_size(file, spec, session_config)
 
 
 def validate_file_mime_type(
     file: UploadFile,
     spec: Optional[AskFileSpec],
-    cfg: Optional[ChainlitConfig] = None,
+    session_config: Optional[ChainlitConfig] = None,
 ):
     """Validate the file mime type as configured in config.features.spontaneous_file_upload.
     Args:
         file (UploadFile): The file to validate.
-        cfg (ChainlitConfig): The session's config; defaults to the global config.
+        session_config (ChainlitConfig): The config in effect for the session,
+            with its chat profile's overrides. Defaults to the global config.
     Raises:
         ValueError: If the file type is not allowed.
     """
-    feature = (cfg or config).features.spontaneous_file_upload
+    effective_config = session_config if session_config is not None else config
+    feature = effective_config.features.spontaneous_file_upload
     if spec:
         accept = spec.accept
     elif feature is None or feature.accept is None:
@@ -2074,16 +2077,18 @@ def validate_file_mime_type(
 def validate_file_size(
     file: UploadFile,
     spec: Optional[AskFileSpec],
-    cfg: Optional[ChainlitConfig] = None,
+    session_config: Optional[ChainlitConfig] = None,
 ):
     """Validate the file size as configured in config.features.spontaneous_file_upload.
     Args:
         file (UploadFile): The file to validate.
-        cfg (ChainlitConfig): The session's config; defaults to the global config.
+        session_config (ChainlitConfig): The config in effect for the session,
+            with its chat profile's overrides. Defaults to the global config.
     Raises:
         ValueError: If the file size is too large.
     """
-    feature = (cfg or config).features.spontaneous_file_upload
+    effective_config = session_config if session_config is not None else config
+    feature = effective_config.features.spontaneous_file_upload
     if spec:
         max_size_mb = spec.max_size_mb
     elif feature is None or feature.max_size_mb is None:
