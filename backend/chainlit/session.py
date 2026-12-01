@@ -23,6 +23,9 @@ import aiofiles
 from chainlit.logger import logger
 from chainlit.types import AskFileSpec, FileReference
 
+# `chainlit.config` and `chainlit.user_session` are imported inside the
+# functions that use them: both import `chainlit.context`, which imports this
+# module.
 if TYPE_CHECKING:
     from mcp import ClientSession
 

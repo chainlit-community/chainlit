@@ -48,20 +48,25 @@ from chainlit.config import (
     DEFAULT_HOST,
     FILES_DIRECTORY,
     PACKAGE_ROOT,
-    ChainlitConfig,
     config,
     get_session_config,
     load_module,
     public_dir,
     reload_config,
 )
+from chainlit.context import init_ws_context
 from chainlit.data import get_data_layer
 from chainlit.data.acl import is_thread_author
 from chainlit.logger import logger
 from chainlit.markdown import get_markdown_str
 from chainlit.oauth_providers import get_oauth_provider
 from chainlit.secret import random_secret
-from chainlit.session import select_chat_profile
+from chainlit.session import (
+    McpSession,
+    WebsocketSession,
+    select_chat_profile,
+    stop_mcp_task,
+)
 from chainlit.types import (
     AskFileSpec,
     CallActionRequest,
@@ -1105,9 +1110,7 @@ async def update_thread_element(
 ):
     """Update a specific thread element."""
 
-    from chainlit.context import init_ws_context
     from chainlit.element import ElementDict
-    from chainlit.session import WebsocketSession
 
     session = WebsocketSession.get_by_id(payload.sessionId)
     context = init_ws_context(session)
@@ -1141,9 +1144,7 @@ async def delete_thread_element(
 ):
     """Delete a specific thread element."""
 
-    from chainlit.context import init_ws_context
     from chainlit.element import ElementDict
-    from chainlit.session import WebsocketSession
 
     session = WebsocketSession.get_by_id(payload.sessionId)
     context = init_ws_context(session)
@@ -1292,8 +1293,6 @@ async def call_action(
     """Run an action."""
 
     from chainlit.action import Action
-    from chainlit.context import init_ws_context
-    from chainlit.session import WebsocketSession
 
     session = WebsocketSession.get_by_id(payload.sessionId)
     context = init_ws_context(session)
@@ -1443,7 +1442,6 @@ async def connect_mcp(
     from mcp.client.streamable_http import streamablehttp_client
 
     from chainlit.config import SseMcpServer, StdioMcpServer, StreamableHttpMcpServer
-    from chainlit.context import init_ws_context
     from chainlit.mcp import (
         _MCP_CONNECT_TIMEOUT_HTTP,
         _MCP_CONNECT_TIMEOUT_STDIO,
@@ -1459,7 +1457,6 @@ async def connect_mcp(
         validate_mcp_headers,
         validate_mcp_url,
     )
-    from chainlit.session import McpSession, WebsocketSession, stop_mcp_task
 
     session = WebsocketSession.get_by_id(payload.sessionId)
     context = init_ws_context(session)
@@ -1912,9 +1909,6 @@ async def disconnect_mcp(
     payload: DisconnectMCPRequest,
     current_user: UserParam,
 ):
-    from chainlit.context import init_ws_context
-    from chainlit.session import WebsocketSession
-
     session = WebsocketSession.get_by_id(payload.sessionId)
     context = init_ws_context(session)
 
@@ -1953,8 +1947,6 @@ async def upload_file(
 ):
     """Upload a file to the session files directory."""
 
-    from chainlit.session import WebsocketSession
-
     session = WebsocketSession.get_by_id(session_id)
 
     if not session:
@@ -1969,6 +1961,10 @@ async def upload_file(
                 status_code=401,
                 detail="You are not authorized to upload files for this session",
             )
+
+    # The validators below read the config of the session in the current
+    # context, which carries its chat profile's overrides (CVE-2026-110699).
+    init_ws_context(session)
 
     session.files_dir.mkdir(exist_ok=True)
 
@@ -1986,11 +1982,7 @@ async def upload_file(
             )
 
         try:
-            # The session's config carries its chat profile's overrides,
-            # which the UI already applies (CVE-2026-110699).
-            validate_file_upload(
-                file, spec=spec, session_config=get_session_config(session)
-            )
+            validate_file_upload(file, spec=spec)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
@@ -2006,46 +1998,41 @@ async def upload_file(
 def validate_file_upload(
     file: UploadFile,
     spec: Optional[AskFileSpec] = None,
-    session_config: Optional[ChainlitConfig] = None,
 ):
     """Validate the file upload as configured in config.features.spontaneous_file_upload or by AskFileSpec
     for a specific message.
 
+    The config is the one in effect for the session of the current Chainlit
+    context (see `get_session_config`), else the global config.
+
     Args:
         file (UploadFile): The file to validate.
         spec (AskFileSpec): The file spec to validate against if any.
-        session_config (ChainlitConfig): The config in effect for the session,
-            with its chat profile's overrides. Defaults to the global config.
     Raises:
         ValueError: If the file is not allowed.
     """
-    effective_config = session_config if session_config is not None else config
-    feature = effective_config.features.spontaneous_file_upload
+    feature = get_session_config().features.spontaneous_file_upload
     # Without the section the UI offers no uploads, so neither does the
     # backend (CVE-2026-110699). Uploads requested by an AskFileMessage
     # (`spec`) are validated against that message's own spec.
     if not spec and (feature is None or not feature.enabled):
         raise ValueError("File upload is not enabled")
 
-    validate_file_mime_type(file, spec, session_config)
-    validate_file_size(file, spec, session_config)
+    validate_file_mime_type(file, spec)
+    validate_file_size(file, spec)
 
 
 def validate_file_mime_type(
     file: UploadFile,
     spec: Optional[AskFileSpec],
-    session_config: Optional[ChainlitConfig] = None,
 ):
     """Validate the file mime type as configured in config.features.spontaneous_file_upload.
     Args:
         file (UploadFile): The file to validate.
-        session_config (ChainlitConfig): The config in effect for the session,
-            with its chat profile's overrides. Defaults to the global config.
     Raises:
         ValueError: If the file type is not allowed.
     """
-    effective_config = session_config if session_config is not None else config
-    feature = effective_config.features.spontaneous_file_upload
+    feature = get_session_config().features.spontaneous_file_upload
     if spec:
         accept = spec.accept
     elif feature is None or feature.accept is None:
@@ -2078,18 +2065,14 @@ def validate_file_mime_type(
 def validate_file_size(
     file: UploadFile,
     spec: Optional[AskFileSpec],
-    session_config: Optional[ChainlitConfig] = None,
 ):
     """Validate the file size as configured in config.features.spontaneous_file_upload.
     Args:
         file (UploadFile): The file to validate.
-        session_config (ChainlitConfig): The config in effect for the session,
-            with its chat profile's overrides. Defaults to the global config.
     Raises:
         ValueError: If the file size is too large.
     """
-    effective_config = session_config if session_config is not None else config
-    feature = effective_config.features.spontaneous_file_upload
+    feature = get_session_config().features.spontaneous_file_upload
     if spec:
         max_size_mb = spec.max_size_mb
     elif feature is None or feature.max_size_mb is None:
@@ -2107,7 +2090,6 @@ async def get_file(
     current_user: UserParam,
 ):
     """Get a file from the session files directory."""
-    from chainlit.session import WebsocketSession
 
     session = WebsocketSession.get_by_id(session_id) if session_id else None
 

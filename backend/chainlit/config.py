@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings
 from starlette.datastructures import Headers
 
+from chainlit.context import ChainlitContextException, get_context
 from chainlit.data.base import BaseDataLayer
 from chainlit.logger import logger
 from chainlit.translations import lint_translation_json
@@ -937,8 +938,6 @@ def get_session_config(session: Optional["BaseSession"] = None) -> ChainlitConfi
     (`chainlit run -w`), including the callbacks (`code`) of that time.
     """
     if session is None:
-        from chainlit.context import ChainlitContextException, get_context
-
         try:
             session = get_context().session
         except ChainlitContextException:
