@@ -823,7 +823,7 @@ def mock_get_current_user(mcp_chainlit_app):
 def mcp_ws_session(persisted_test_user, test_config):
     """A Mock(spec=WebsocketSession) wired up with the bits connect_mcp needs:
     an id to look itself up by, a user for the auth-identity check, an empty
-    mcp_sessions dict, and the mutable test_config as its config.
+    mcp_sessions dict, and get_config() returning the mutable test_config.
 
     ``swap_mcp_session`` is bound to the *real* WebsocketSession
     implementation (operating on this mock's own ``mcp_sessions`` dict)
@@ -835,7 +835,7 @@ def mcp_ws_session(persisted_test_user, test_config):
     session.id = "mcp_test_session_id"
     session.user = persisted_test_user
     session.mcp_sessions = {}
-    session.config = test_config
+    session.get_config = Mock(return_value=test_config)
     session.swap_mcp_session = WebsocketSession.swap_mcp_session.__get__(
         session, WebsocketSession
     )

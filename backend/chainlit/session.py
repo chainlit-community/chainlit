@@ -468,11 +468,15 @@ class WebsocketSession(BaseSession):
         ws_sessions_sid[socket_id] = self
 
     def get_config(self) -> "ChainlitConfig":
-        """Return the config in effect for this session. Same as
-        `chainlit.config.get_session_config(session)`."""
-        from chainlit.config import get_session_config
+        """Return the config in effect for this session: the one resolved
+        for its chat profile at connect or resume, else the global config.
 
-        return get_session_config(self)
+        Read it through `chainlit.config.get_session_config`, which also
+        covers sessions without a config and code outside a session.
+        """
+        from chainlit.config import config as global_config
+
+        return getattr(self, "config", None) or global_config
 
     def restore(self, new_socket_id: str):
         """Associate a new socket id to the session."""

@@ -801,7 +801,7 @@ def test_upload_file_uses_session_config(
         SpontaneousFileUploadFeature(**global_feature),
     )
     session_config = _with_upload_feature(test_config, **session_feature)
-    mock_session_get_by_id_patched.config = session_config
+    mock_session_get_by_id_patched.get_config = Mock(return_value=session_config)
     mock_session_get_by_id_patched.persist_file = AsyncMock(
         return_value={"id": "id", "name": "f", "type": mime_type, "size": 1}
     )
@@ -826,8 +826,8 @@ def test_upload_file_size_uses_session_config(
         "spontaneous_file_upload",
         SpontaneousFileUploadFeature(enabled=True, max_size_mb=500),
     )
-    mock_session_get_by_id_patched.config = _with_upload_feature(
-        test_config, enabled=True, max_size_mb=1
+    mock_session_get_by_id_patched.get_config = Mock(
+        return_value=_with_upload_feature(test_config, enabled=True, max_size_mb=1)
     )
 
     response = test_client.post(

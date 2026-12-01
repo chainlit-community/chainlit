@@ -928,9 +928,10 @@ def get_session_config(session: Optional["BaseSession"] = None) -> ChainlitConfi
       shell.
 
     Pass the session when you have it. Without one, the session of the
-    current Chainlit context is used. Outside a context, and for sessions
-    that carry no resolved config (`HTTPSession`, as used by the Slack,
-    Teams and Discord integrations), this is the global config.
+    current Chainlit context is used. The session answers through its
+    `get_config()` method (`WebsocketSession.get_config`). Outside a
+    context, and for sessions without one (`HTTPSession`, as used by the
+    Slack, Teams and Discord integrations), this is the global config.
 
     A session without applicable overrides holds the global config itself.
     One whose profile has overrides holds the copy resolved when it
@@ -943,4 +944,7 @@ def get_session_config(session: Optional["BaseSession"] = None) -> ChainlitConfi
         except ChainlitContextException:
             return config
 
-    return getattr(session, "config", None) or config
+    # Ask the session, so a session class that overrides `get_config()`
+    # keeps deciding its own config.
+    get_config = getattr(session, "get_config", None)
+    return get_config() if callable(get_config) else config

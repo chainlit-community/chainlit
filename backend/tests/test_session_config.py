@@ -142,6 +142,17 @@ class TestGetSessionConfig:
     def test_no_context_reads_global(self, test_config):
         assert get_session_config() is test_config
 
+    def test_session_class_overriding_get_config_decides(
+        self, test_config, overridden_config, make_session, monkeypatch
+    ):
+        """An integration's session class that overrides `get_config()` keeps
+        deciding its config, also for reads that go through the accessor."""
+        session = make_session()
+        monkeypatch.setattr(type(session), "get_config", lambda self: overridden_config)
+
+        assert session.config is test_config
+        assert get_session_config(session) is overridden_config
+
 
 class TestOverridesHonouredInSession:
     """Each of these settings used to be read from the global config, so a
