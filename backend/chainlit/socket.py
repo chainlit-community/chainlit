@@ -12,7 +12,7 @@ from chainlit.auth import (
     require_login,
 )
 from chainlit.chat_context import chat_context
-from chainlit.config import ChainlitConfig, config
+from chainlit.config import config, get_session_config
 from chainlit.context import init_ws_context
 from chainlit.data import get_data_layer
 from chainlit.logger import logger
@@ -419,7 +419,7 @@ async def message_favorite(sid, payload: MessagePayload):
     context = init_ws_context(session)
     data_layer = get_data_layer()
 
-    if not config.features.favorites or not session.user:
+    if not get_session_config(session).features.favorites or not session.user:
         return
 
     payload_message = payload["message"]
@@ -461,7 +461,7 @@ async def message_favorite(sid, payload: MessagePayload):
 async def fetch_favorites(sid):
     session = WebsocketSession.require(sid)
     context = init_ws_context(session)
-    if session.user and config.features.favorites:
+    if session.user and get_session_config(session).features.favorites:
         if data_layer := get_data_layer():
             favorites = await data_layer.get_favorite_steps(session.user.id)
             await context.emitter.set_favorites(favorites)
@@ -495,10 +495,11 @@ async def audio_start(sid):
     session = WebsocketSession.require(sid)
 
     context = init_ws_context(session)
-    config: ChainlitConfig = session.get_config()  # type: ignore
+    session_config = get_session_config(session)
+    audio = session_config.features.audio
 
-    if config.features.audio and config.features.audio.enabled:
-        connected = bool(await config.code.on_audio_start())
+    if audio and audio.enabled:
+        connected = bool(await session_config.code.on_audio_start())
         connection_state = "on" if connected else "off"
         await context.emitter.update_audio_connection(connection_state)
 
@@ -510,14 +511,13 @@ async def audio_chunk(sid, payload: InputAudioChunkPayload):
 
     init_ws_context(session)
 
-    config: ChainlitConfig = session.get_config()
+    session_config = get_session_config(session)
+    audio = session_config.features.audio
 
-    if (
-        config.features.audio
-        and config.features.audio.enabled
-        and config.code.on_audio_chunk
-    ):
-        asyncio.create_task(config.code.on_audio_chunk(InputAudioChunk(**payload)))
+    if audio and audio.enabled and session_config.code.on_audio_chunk:
+        asyncio.create_task(
+            session_config.code.on_audio_chunk(InputAudioChunk(**payload))
+        )
 
 
 @sio.on("audio_end")
@@ -533,10 +533,11 @@ async def audio_end(sid):
             session.has_first_interaction = True
             asyncio.create_task(context.emitter.init_thread("audio"))
 
-        config: ChainlitConfig = session.get_config()  # type: ignore
+        session_config = get_session_config(session)
+        audio = session_config.features.audio
 
-        if config.features.audio and config.features.audio.enabled:
-            await config.code.on_audio_end()
+        if audio and audio.enabled:
+            await session_config.code.on_audio_end()
 
     except asyncio.CancelledError:
         pass

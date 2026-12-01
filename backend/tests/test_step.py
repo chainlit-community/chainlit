@@ -1,9 +1,9 @@
-import sys
 import uuid
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from chainlit.config import get_session_config
 from chainlit.context import local_steps
 from chainlit.element import Element
 from chainlit.step import (
@@ -524,10 +524,7 @@ class TestStepHelperFunctions:
     async def test_check_add_step_in_cot_hidden(self, mock_chainlit_context):
         """Test check_add_step_in_cot with hidden COT."""
         async with mock_chainlit_context:
-            step_module = sys.modules["chainlit.step"]
-            with patch.object(step_module, "config") as mock_config:
-                mock_config.ui.cot = "hidden"
-
+            with patch.object(get_session_config().ui, "cot", "hidden"):
                 # Message types should be added
                 message_step = Step(name="test", type="assistant_message")
                 assert check_add_step_in_cot(message_step) is True
@@ -539,10 +536,7 @@ class TestStepHelperFunctions:
     async def test_check_add_step_in_cot_visible(self, mock_chainlit_context):
         """Test check_add_step_in_cot with visible COT."""
         async with mock_chainlit_context:
-            step_module = sys.modules["chainlit.step"]
-            with patch.object(step_module, "config") as mock_config:
-                mock_config.ui.cot = "visible"
-
+            with patch.object(get_session_config().ui, "cot", "full"):
                 # All steps should be added
                 tool_step = Step(name="test", type="tool")
                 assert check_add_step_in_cot(tool_step) is True

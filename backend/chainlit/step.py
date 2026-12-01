@@ -7,7 +7,7 @@ from copy import deepcopy
 from functools import wraps
 from typing import Callable, Dict, List, Literal, Optional, TypedDict, Union
 
-from chainlit.config import config
+from chainlit.config import config, get_session_config
 from chainlit.context import CL_RUN_NAMES, context, local_steps
 from chainlit.data import get_data_layer
 from chainlit.element import Element
@@ -31,7 +31,7 @@ def check_add_step_in_cot(step: "Step"):
         "assistant_message",
     ]
     is_cl_run = step.name in CL_RUN_NAMES and step.type == "run"
-    if config.ui.cot == "hidden" and not is_message and not is_cl_run:
+    if get_session_config().ui.cot == "hidden" and not is_message and not is_cl_run:
         return False
     return True
 

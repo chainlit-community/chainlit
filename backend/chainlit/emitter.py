@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Literal, Optional, Union, cast, get_args
 from socketio.exceptions import TimeoutError
 
 from chainlit.chat_context import chat_context
-from chainlit.config import config
+from chainlit.config import get_session_config
 from chainlit.data import get_data_layer
 from chainlit.element import Element, ElementDict, File
 from chainlit.logger import logger
@@ -242,7 +242,8 @@ class ChainlitEmitter(BaseChainlitEmitter):
                 user_id = None
             try:
                 should_tag_thread = (
-                    self.session.chat_profile and config.features.auto_tag_thread
+                    self.session.chat_profile
+                    and get_session_config(self.session).features.auto_tag_thread
                 )
                 tags = [self.session.chat_profile] if should_tag_thread else None
                 await data_layer.update_thread(

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `chainlit.config.get_session_config(session=None)` returns the config in effect for a session: the global config with the overrides of the session's chat profile. Without an argument it uses the session of the current Chainlit context, and outside one it returns the global config. Use it instead of `chainlit.config.config` to read `features`, `ui` or `project` settings in callbacks and custom routes, so that chat profile `config_overrides` are honoured. `ChainlitConfig.for_profile(profile)` returns the config for a given `cl.ChatProfile`.
+
 ### Security
 
 - **Breaking:** spontaneous file uploads are now rejected when `config.toml` has no `[features.spontaneous_file_upload]` section (CVE-2026-110699). The web app and the copilot already treated a missing section as disabled and hid the upload button, but `POST /project/file` accepted any file type and size. Apps that upload through the API or a custom client without that section must add it with `enabled = true`. The default `config.toml` that Chainlit generates already has it. Uploads requested with `AskFileMessage` are not affected.
@@ -14,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- A `WebsocketSession` that is constructed without a `config` argument now runs on the global config. It used to try to apply its chat profile's `config_overrides` itself, which only worked outside a running event loop. Chainlit's own websocket handler is not affected: it resolves the config with `chainlit.session.resolve_session_config` and passes it in. Integrations that construct sessions themselves should do the same.
 - **Breaking:** the `tests` extra no longer installs `transformers` and no longer lists `tenacity` itself (it is still installed through other dependencies). Packages that only `transformers` required are no longer installed either: `huggingface-hub`, `tokenizers`, `safetensors`, `hf-xet`, `filelock`, `typer`, `rich`, `shellingham`, `markdown-it-py` and `mdurl`. The `mypy` extra no longer installs `types-requests`. Chainlit never imported any of them; if your own tests or type checks relied on getting them through these extras, add them to your own dependencies.
 - **Breaking:** `@chainlit/react-client` no longer depends on `jwt-decode`, which it did not use. If your app imports `jwt-decode` without declaring it, add it to your own `package.json`.
 - **Breaking:** an exception raised by the `@cl.set_chat_profiles` callback is no longer swallowed (CVE-2026-110699). A client could trigger one, for example through its `Accept-Language` header, and its session then ran on the global config, escaping the chat profile's restrictions. The websocket connection is now refused instead. `/project/settings` still answers with no chat profiles when the callback raises. Apps whose callback can raise should handle the error in the callback and return the profiles to offer. Code that calls the registered `config.code.set_chat_profiles` itself now gets the callback's exception instead of `None` and must handle it.
@@ -21,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - Chat profile `config_overrides` now apply at runtime, not only in the UI. Since they were introduced in 2.7.0, the backend ignored them for file uploads, MCP (`features.mcp`, including `servers` and `user_servers.allowed_urls`) and audio (`features.audio`), and used the global config instead. Apps whose chat profiles override these settings will now see them enforced. A profile whose `config_overrides` fail validation now refuses the websocket connection; `/project/settings` already returned an error for it. This also covers the backend side of https://github.com/Chainlit/chainlit/issues/2908.
+- Chat profile `config_overrides` for `ui.cot`, `features.favorites`, `features.auto_tag_thread` and `project.persist_user_env` are now honoured by the backend for the sessions of that profile; it used the global setting (https://github.com/chainlit-community/chainlit/issues/38, https://github.com/chainlit-community/chainlit/issues/37, https://github.com/Chainlit/chainlit/issues/2606). In particular, a profile that sets `persist_user_env = true` now stores its users' environment variables in the thread metadata even when the global setting is `false`, and a profile that sets it to `false` no longer stores them. Still read from the global config: `ui.name` as the default message author, `project.user_env` when a client connects and `project.session_timeout`.
 
 ## [3.0.0] - 2026-11-24
 

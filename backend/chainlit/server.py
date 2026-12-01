@@ -50,6 +50,7 @@ from chainlit.config import (
     PACKAGE_ROOT,
     ChainlitConfig,
     config,
+    get_session_config,
     load_module,
     public_dir,
     reload_config,
@@ -877,16 +878,16 @@ async def project_settings(
     # Pick the profile exactly as `resolve_session_config` does for the
     # session, so a client that names no (or an unknown) profile is shown
     # the config the backend will enforce for it.
-    cfg = config
-    current_profile = select_chat_profile(chat_profiles, chat_profile)
-    if current_profile and getattr(current_profile, "config_overrides", None):
-        cfg = config.with_overrides(current_profile.config_overrides)
+    session_config = config.for_profile(
+        select_chat_profile(chat_profiles, chat_profile)
+    )
 
-    features_dict = cfg.features.model_dump()
+    features_dict = session_config.features.model_dump()
     # Strip sensitive details from MCP server configs — only expose name and type to clients
     if "mcp" in features_dict and isinstance(features_dict["mcp"].get("servers"), list):
         features_dict["mcp"]["servers"] = [
-            {"name": s.name, "type": s.type} for s in cfg.features.mcp.servers
+            {"name": s.name, "type": s.type}
+            for s in session_config.features.mcp.servers
         ]
     # Don't leak the SSRF allowlist (allowed_urls) to the browser — clients only need
     # to know whether user-provided servers are enabled.
@@ -898,15 +899,15 @@ async def project_settings(
         }
     return JSONResponse(
         content={
-            "ui": cfg.ui.model_dump(),
+            "ui": session_config.ui.model_dump(),
             "features": features_dict,
-            "userEnv": cfg.project.user_env,
-            "maskUserEnv": cfg.project.mask_user_env,
+            "userEnv": session_config.project.user_env,
+            "maskUserEnv": session_config.project.mask_user_env,
             "dataPersistence": data_layer is not None,
             "threadResumable": bool(config.code.on_chat_resume),
             # Expose whether shared threads feature is enabled (flag + app callback)
             "threadSharing": bool(
-                getattr(cfg.features, "allow_thread_sharing", False)
+                getattr(session_config.features, "allow_thread_sharing", False)
                 and getattr(config.code, "on_shared_thread_view", None)
             ),
             "markdown": markdown,
@@ -1296,7 +1297,6 @@ async def call_action(
 
     session = WebsocketSession.get_by_id(payload.sessionId)
     context = init_ws_context(session)
-    config: ChainlitConfig = session.get_config()
 
     action = Action(**payload.action)
 
@@ -1310,7 +1310,7 @@ async def call_action(
                 detail="You are not authorized to upload files for this session",
             )
 
-    callback = config.code.action_callbacks.get(action.name)
+    callback = get_session_config(session).code.action_callbacks.get(action.name)
     if callback:
         if not context.session.has_first_interaction:
             context.session.has_first_interaction = True
@@ -1463,7 +1463,8 @@ async def connect_mcp(
 
     session = WebsocketSession.get_by_id(payload.sessionId)
     context = init_ws_context(session)
-    config: ChainlitConfig = session.get_config()
+    session_config = get_session_config(session)
+    mcp_config = session_config.features.mcp
 
     if current_user:
         if (
@@ -1474,7 +1475,7 @@ async def connect_mcp(
                 status_code=401,
             )
 
-    mcp_enabled = config.features.mcp.enabled
+    mcp_enabled = mcp_config.enabled
     if not mcp_enabled:
         raise HTTPException(
             status_code=400,
@@ -1488,7 +1489,7 @@ async def connect_mcp(
     # can't be used to impersonate a configured server in the UI.
     if payload.url is not None and any(
         s.name.strip().casefold() == payload.name.strip().casefold()
-        for s in config.features.mcp.servers
+        for s in mcp_config.servers
     ):
         raise HTTPException(
             status_code=400,
@@ -1520,7 +1521,7 @@ async def connect_mcp(
         if payload.url is None:
             # Named server: look it up in developer-configured servers
             server_cfg = next(
-                (s for s in config.features.mcp.servers if s.name == payload.name),
+                (s for s in mcp_config.servers if s.name == payload.name),
                 None,
             )
             if server_cfg is None:
@@ -1575,7 +1576,7 @@ async def connect_mcp(
                 )
         else:
             # User-provided server (SSE or streamable-http only; stdio is never user-provided)
-            if not config.features.mcp.user_servers.enabled:
+            if not mcp_config.user_servers.enabled:
                 raise HTTPException(
                     status_code=400,
                     detail=(
@@ -1583,7 +1584,7 @@ async def connect_mcp(
                         "Set features.mcp.user_servers.enabled = true in your config."
                     ),
                 )
-            validate_mcp_url(payload.url, config.features.mcp.user_servers.allowed_urls)
+            validate_mcp_url(payload.url, mcp_config.user_servers.allowed_urls)
             filtered_headers = validate_mcp_headers(payload.headers)
             if payload.clientType == "sse":
                 mcp_connection = SseMcpConnection(
@@ -1642,9 +1643,7 @@ async def connect_mcp(
     if isinstance(mcp_connection, (SseMcpConnection, HttpMcpConnection)):
         if is_user_provided:
             mcp_http_client_factory = make_mcp_http_client_factory(
-                _destination_in_allowlist(
-                    config.features.mcp.user_servers.allowed_urls
-                ),
+                _destination_in_allowlist(mcp_config.user_servers.allowed_urls),
                 on_blocked=_record_blocked,
             )
         else:
@@ -1804,9 +1803,9 @@ async def connect_mcp(
     mcp_client_session = cast("ClientSession", result_holder["client"])
 
     # Call the user callback
-    if config.code.on_mcp_connect:
+    if session_config.code.on_mcp_connect:
         try:
-            await config.code.on_mcp_connect(mcp_connection, mcp_client_session)
+            await session_config.code.on_mcp_connect(mcp_connection, mcp_client_session)
         except Exception as e:
             # Callback failed — tear down the connection.
             await stop_mcp_task(task, stop_event, payload.name)
@@ -1861,7 +1860,7 @@ async def connect_mcp(
     )
     old_mcp = session.swap_mcp_session(mcp_connection.name, mcp_session_obj)
     if old_mcp is not None:
-        if on_mcp_disconnect := config.code.on_mcp_disconnect:
+        if on_mcp_disconnect := session_config.code.on_mcp_disconnect:
             try:
                 await on_mcp_disconnect(payload.name, old_mcp.client)
             except Exception:
@@ -1989,7 +1988,9 @@ async def upload_file(
         try:
             # The session's config carries its chat profile's overrides,
             # which the UI already applies (CVE-2026-110699).
-            validate_file_upload(file, spec=spec, session_config=session.get_config())
+            validate_file_upload(
+                file, spec=spec, session_config=get_session_config(session)
+            )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 

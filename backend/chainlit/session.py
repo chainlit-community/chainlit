@@ -245,7 +245,7 @@ class BaseSession:
         return {"id": file_id}
 
     def to_persistable(self) -> Dict:
-        from chainlit.config import config
+        from chainlit.config import get_session_config
         from chainlit.user_session import user_sessions
 
         user_session = user_sessions.get(self.id) or {}  # type: Dict
@@ -255,7 +255,7 @@ class BaseSession:
 
         # Check config setting for whether to persist user environment variables
         user_session_copy = user_session.copy()
-        if not config.project.persist_user_env:
+        if not get_session_config(self).project.persist_user_env:
             # Remove user environment variables (API keys) before persisting to database
             user_session_copy["env"] = {}
 
@@ -383,14 +383,7 @@ async def resolve_session_config(
         user,
         global_config.ui.language or language,
     )
-    profile = select_chat_profile(profiles, chat_profile)
-    overrides = getattr(profile, "config_overrides", None) if profile else None
-    if not overrides:
-        return global_config
-
-    cfg = global_config.with_overrides(overrides)
-    cfg.code = global_config.code
-    return cfg
+    return global_config.for_profile(select_chat_profile(profiles, chat_profile))
 
 
 class WebsocketSession(BaseSession):
@@ -460,46 +453,23 @@ class WebsocketSession(BaseSession):
 
         # The socket `connect` handler resolves the chat profile's config
         # (see `resolve_session_config`) before the session is registered, so
-        # no request can see the session with the wrong config. `get_config()`
-        # remains the fallback for callers that construct sessions directly.
-        self.config: ChainlitConfig = config if config else self.get_config()
+        # no request can see the session with the wrong config. A session
+        # constructed without one runs on the global config.
+        if config is None:
+            from chainlit.config import config as global_config
+
+            config = global_config
+        self.config: ChainlitConfig = config
 
         ws_sessions_id[self.id] = self
         ws_sessions_sid[socket_id] = self
 
     def get_config(self) -> "ChainlitConfig":
-        """
-        Return the config for this session: overridden if chat profile exists and has overrides, else global config.
-        """
-        from chainlit.config import config as global_config
+        """Return the config in effect for this session. Same as
+        `chainlit.config.get_session_config(session)`."""
+        from chainlit.config import get_session_config
 
-        # If already computed (by `resolve_session_config` at connect, also
-        # for a session without a chat profile name), use self.config
-        if getattr(self, "config", None):
-            return self.config
-        # If no chat profile, always fallback to global config
-        if not self.chat_profile:
-            return global_config
-        # Try to compute overrides
-        cfg = global_config
-        if global_config.code.set_chat_profiles:
-            import asyncio
-
-            try:
-                profiles = asyncio.get_event_loop().run_until_complete(
-                    global_config.code.set_chat_profiles(self.user, self.language)
-                )
-                current_profile = next(
-                    (p for p in profiles if p.name == self.chat_profile), None
-                )
-                if current_profile and getattr(
-                    current_profile, "config_overrides", None
-                ):
-                    cfg = global_config.with_overrides(current_profile.config_overrides)
-            except Exception:
-                pass
-        self.config = cfg
-        return cfg
+        return get_session_config(self)
 
     def restore(self, new_socket_id: str):
         """Associate a new socket id to the session."""

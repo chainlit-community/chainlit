@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from chainlit.action import Action
     from chainlit.message import Message
+    from chainlit.session import BaseSession
     from chainlit.types import (
         ChatProfile,
         Feedback,
@@ -640,6 +641,24 @@ class ChainlitConfig(BaseSettings):
         merged = _merge(base, patch) if patch else base
         return type(self).model_validate(merged)
 
+    def for_profile(self, profile: Optional["ChatProfile"]) -> "ChainlitConfig":
+        """Return the config in effect for `profile`: this config with the
+        profile's `config_overrides` applied.
+
+        This is the one place where chat profile overrides are applied.
+        Without a profile, or for a profile without overrides, it returns
+        this config itself. Otherwise it returns a copy that shares this
+        config's callbacks (`code`), which a profile can't override.
+
+        Raises if the overrides don't validate.
+        """
+        overrides = getattr(profile, "config_overrides", None) if profile else None
+        if not overrides:
+            return self
+        effective = self.with_overrides(overrides)
+        effective.code = self.code
+        return effective
+
 
 def init_config(log: bool = False):
     """Initialize the configuration file if it doesn't exist."""
@@ -889,3 +908,40 @@ def lint_translations() -> int:
 
 
 config = load_config()
+
+
+def get_session_config(session: Optional["BaseSession"] = None) -> ChainlitConfig:
+    """Return the config in effect for a session: the global config with the
+    overrides of the session's chat profile (see `ChainlitConfig.for_profile`).
+
+    This is the one way for runtime code to read a setting that a chat
+    profile can override:
+
+    - `features`, `ui` and `project` (the sections of
+      `ChainlitConfigOverrides`) are read through `get_session_config()`
+      wherever a session exists. Reading them from the global `config` there
+      ignores the profile's overrides, which is how the UI and the backend
+      came to disagree (CVE-2026-110699).
+    - Process-wide settings are read from the global `config`: `run`, CORS,
+      transports, JWT and session timeouts, the custom build and the HTML
+      shell.
+
+    Pass the session when you have it. Without one, the session of the
+    current Chainlit context is used. Outside a context, and for sessions
+    that carry no resolved config (`HTTPSession`, as used by the Slack,
+    Teams and Discord integrations), this is the global config.
+
+    A session without applicable overrides holds the global config itself.
+    One whose profile has overrides holds the copy resolved when it
+    connected or resumed a thread, and keeps it when the app is reloaded
+    (`chainlit run -w`), including the callbacks (`code`) of that time.
+    """
+    if session is None:
+        from chainlit.context import ChainlitContextException, get_context
+
+        try:
+            session = get_context().session
+        except ChainlitContextException:
+            return config
+
+    return getattr(session, "config", None) or config
