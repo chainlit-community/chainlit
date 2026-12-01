@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Breaking:** the `tests` extra no longer installs `transformers` and no longer lists `tenacity` itself (it is still installed through other dependencies). Packages that only `transformers` required are no longer installed either: `huggingface-hub`, `tokenizers`, `safetensors`, `hf-xet`, `filelock`, `typer`, `rich`, `shellingham`, `markdown-it-py` and `mdurl`. The `mypy` extra no longer installs `types-requests`. Chainlit never imported any of them; if your own tests or type checks relied on getting them through these extras, add them to your own dependencies.
+- **Breaking:** `@chainlit/react-client` no longer depends on `jwt-decode`, which it did not use. If your app imports `jwt-decode` without declaring it, add it to your own `package.json`.
 - **Breaking:** an exception raised by the `@cl.set_chat_profiles` callback is no longer swallowed (CVE-2026-110699). A client could trigger one, for example through its `Accept-Language` header, and its session then ran on the global config, escaping the chat profile's restrictions. The websocket connection is now refused instead. `/project/settings` still answers with no chat profiles when the callback raises. Apps whose callback can raise should handle the error in the callback and return the profiles to offer. Code that calls the registered `config.code.set_chat_profiles` itself now gets the callback's exception instead of `None` and must handle it.
 
 ### Fixed

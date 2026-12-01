@@ -108,9 +108,6 @@ importers:
       '@storybook/addon-onboarding':
         specifier: ^8.6.18
         version: 8.6.18(storybook@8.6.19)
-      '@storybook/blocks':
-        specifier: ^8.6.18
-        version: 8.6.18(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@8.6.19)
       '@storybook/react':
         specifier: ^8.6.18
         version: 8.6.18(@storybook/test@8.6.18(storybook@8.6.19))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@8.6.19)(typescript@5.2.2)
@@ -132,9 +129,6 @@ importers:
       '@types/react':
         specifier: ^18.3.1
         version: 18.3.18
-      '@types/react-file-icon':
-        specifier: ^1.0.2
-        version: 1.0.4
       '@types/uuid':
         specifier: ^9.0.3
         version: 9.0.3
@@ -964,9 +958,6 @@ packages:
 
   '@types/prop-types@15.7.11':
     resolution: {integrity: sha512-ga8y9v9uyeiLdpKddhxYQkxNDrfvuPrlFb0N1qnZZByvcElJaXthF1UhvCh9TLWJBEHeNtdnbysW7Y6Uq8CVng==}
-
-  '@types/react-file-icon@1.0.4':
-    resolution: {integrity: sha512-c1mIklUDaxm9odxf8RTiy/EAxsblZliJ86EKIOAyuafP9eK3iudyn4ATv53DX6ZvgGymc7IttVNm97LTGnTiYA==}
 
   '@types/react@18.3.18':
     resolution: {integrity: sha512-t4yC+vtgnkYjNSKlFx1jkAhH8LgTo2N/7Qvi83kdEaUtMDiwpbLAktKDaAMlRcJ5eSxZkH74eEGt1ky31d7kfQ==}
@@ -2803,10 +2794,6 @@ snapshots:
       undici-types: 7.24.6
 
   '@types/prop-types@15.7.11': {}
-
-  '@types/react-file-icon@1.0.4':
-    dependencies:
-      '@types/react': 18.3.18
 
   '@types/react@18.3.18':
     dependencies:
