@@ -15,8 +15,9 @@ on:
         default: ''
   workflow_dispatch:
   merge_group:
+  # Every pull request, whatever its base, so that each layer of a stack of
+  # pull requests (each based on the one below it) gets checked too.
   pull_request:
-    branches: [main, dev, 'release/**']
   push:
     branches: [main, dev, 'release/**']
 

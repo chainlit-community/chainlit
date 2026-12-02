@@ -6,8 +6,9 @@ name: Changelog
 # adding or removing the label re-runs only this check.
 
 on:
+  # Every pull request, whatever its base: a stacked pull request is checked
+  # against the branch below it, so each layer needs its own entry.
   pull_request:
-    branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group: # only so that a required check does not block the queue
 
