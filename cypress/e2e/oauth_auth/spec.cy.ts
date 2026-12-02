@@ -31,8 +31,16 @@ describe('OAuth Auth Error UX (#1273)', () => {
   });
 
   describe('login page renders friendly OAuth error message', () => {
+    beforeEach(() => {
+      // The global beforeEach visits '/', which redirects to '/login' once the
+      // app knows the user is unauthenticated. Wait for that redirect to land,
+      // or it can override the visit below and drop the query string.
+      cy.location('pathname').should('eq', '/login');
+    });
+
     it('shows a specific message for oauthSignin error', () => {
       cy.visit('/login?error=oauthSignin');
+      cy.location('search').should('eq', '?error=oauthSignin');
       cy.get('[role="alert"]').should(
         'contain',
         'Sign in failed. Please try again, or use a different sign-in method.'
