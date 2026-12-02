@@ -1,5 +1,6 @@
 import { defineConfig } from 'cypress';
 import cypressSplit from 'cypress-split';
+import { rm } from 'fs/promises';
 
 import { runChainlit } from './cypress/support/run';
 
@@ -63,6 +64,11 @@ export default defineConfig({
       on('task', {
         log(message) {
           console.log(message);
+          return null;
+        },
+        // Replaces cy.exec(`rm -f ...`), which Cypress 16 removed.
+        async removeFile(path: string) {
+          await rm(path, { force: true });
           return null;
         },
         restartChainlit(spec: Cypress.Spec) {

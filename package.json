@@ -6,7 +6,7 @@
     "@types/node": "^20.8.1",
     "@types/react": "^18.2.15",
     "@types/react-dom": "^18.2.7",
-    "cypress": "^14.5.3",
+    "cypress": "^16.5.0",
     "cypress-plugin-steps": "1.2.1",
     "cypress-split": "^1.25.4",
     "eslint": "^10",
