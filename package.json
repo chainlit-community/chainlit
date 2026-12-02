@@ -8,7 +8,7 @@
     "@types/react-dom": "^18.2.7",
     "cypress": "^14.5.3",
     "cypress-plugin-steps": "1.2.1",
-    "cypress-split": "^1.24.31",
+    "cypress-split": "^1.25.4",
     "eslint": "^10",
     "eslint-plugin-chai-friendly": "^1.1.1",
     "eslint-plugin-cypress": "^6",
@@ -54,8 +54,9 @@
       "baseline-browser-mapping@>=2.0.0 <2.11.0": ">=2.11.0 <3.0.0",
       "browserslist@>=4.0.0 <4.28.7": ">=4.28.7 <5.0.0",
       "source-map-js@>=1.0.0 <1.2.2": ">=1.2.2 <2.0.0",
-      "cross-spawn@>=7.0.0 <7.0.5": ">=7.0.5 <8.0.0",
-      "nanoid@>=3.0.0 <3.3.18": ">=3.3.18 <4.0.0"
+      "cross-spawn@>=7.0.0 <7.1.0": ">=7.1.0 <8.0.0",
+      "nanoid@>=3.0.0 <3.3.18": ">=3.3.18 <4.0.0",
+      "@babel/core@>=7.0.0 <7.29.6": ">=7.29.6 <8.0.0"
     }
   },
   "engines": {
