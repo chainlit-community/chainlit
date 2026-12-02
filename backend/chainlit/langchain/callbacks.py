@@ -423,7 +423,7 @@ class LangchainTracer(AsyncBaseTracer, GenerationHelper, FinalStreamHelper):
 
     async def on_llm_new_token(
         self,
-        token: str,
+        token: Union[str, list[Union[str, dict[str, Any]]]],
         *,
         chunk: Optional[Union[GenerationChunk, ChatGenerationChunk]] = None,
         run_id: "UUID",
