@@ -4,6 +4,7 @@ import * as ReactHookForm from 'react-hook-form';
 import * as Recoil from 'recoil';
 import * as Sonner from 'sonner';
 import * as Zod from 'zod';
+import * as ZodV3 from 'zod/v3';
 
 import * as ChainlitReactClient from '@chainlit/react-client';
 
@@ -40,7 +41,12 @@ import * as TooltipComponents from '@/components/ui/tooltip';
 const Imports = {
   react: React,
   sonner: Sonner,
-  zod: Zod,
+  // `zod` keeps the zod 3 API that custom elements have always had. It does
+  // not have zod 4's fix for GHSA-mrhx-c7xc-m3w5: elements opt in to zod 4
+  // with `zod/v4`.
+  zod: ZodV3,
+  'zod/v3': ZodV3,
+  'zod/v4': Zod,
   recoil: Recoil,
   '@chainlit/react-client': ChainlitReactClient,
   '@/components/markdown': Markdown,
