@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- The ES module build of `@chainlit/react-client` (`dist/index.mjs`) is now compiled to ES5, like its CommonJS build already was, because its bundler moved from tsup 7 to tsup 9. Its exports and dependencies are unchanged; the file is about 20 KB larger before compression.
 - A `WebsocketSession` that is constructed without a `config` argument now runs on the global config. It used to try to apply its chat profile's `config_overrides` itself, which only worked outside a running event loop. Chainlit's own websocket handler is not affected: it resolves the config with `chainlit.session.resolve_session_config` and passes it in. Integrations that construct sessions themselves should do the same.
 - **Breaking:** the `tests` extra no longer installs `transformers` and no longer lists `tenacity` itself (it is still installed through other dependencies). Packages that only `transformers` required are no longer installed either: `huggingface-hub`, `tokenizers`, `safetensors`, `hf-xet`, `filelock`, `typer`, `rich`, `shellingham`, `markdown-it-py` and `mdurl`. The `mypy` extra no longer installs `types-requests`. Chainlit never imported any of them; if your own tests or type checks relied on getting them through these extras, add them to your own dependencies.
 - **Breaking:** `@chainlit/react-client` no longer depends on `jwt-decode`, which it did not use. If your app imports `jwt-decode` without declaring it, add it to your own `package.json`.
