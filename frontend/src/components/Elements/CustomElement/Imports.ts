@@ -4,6 +4,7 @@ import * as ReactHookForm from 'react-hook-form';
 import * as Recoil from 'recoil';
 import * as Sonner from 'sonner';
 import * as Zod from 'zod';
+import * as ZodV3 from 'zod/v3';
 
 import * as ChainlitReactClient from '@chainlit/react-client';
 
@@ -40,7 +41,11 @@ import * as TooltipComponents from '@/components/ui/tooltip';
 const Imports = {
   react: React,
   sonner: Sonner,
+  // `zod` is zod 4. `zod/v3` keeps the zod 3 API for elements written
+  // against it, without zod 4's security fixes (GHSA-mrhx-c7xc-m3w5).
   zod: Zod,
+  'zod/v4': Zod,
+  'zod/v3': ZodV3,
   recoil: Recoil,
   '@chainlit/react-client': ChainlitReactClient,
   '@/components/markdown': Markdown,

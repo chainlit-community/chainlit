@@ -35,7 +35,7 @@ const Env = () => {
   // Create dynamic Zod schema based on required keys
   const schemaObject: Record<string, z.ZodString> = {};
   requiredKeys.forEach((key) => {
-    schemaObject[key] = z.string().min(1, { message: 'Required' });
+    schemaObject[key] = z.string().min(1, { error: 'Required' });
   });
   const schema = z.object(schemaObject);
 
