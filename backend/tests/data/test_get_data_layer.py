@@ -72,3 +72,81 @@ def test_get_data_layer_custom_layer_wins_over_literal_api_key(
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert get_data_layer() is custom_data_layer
+
+
+_STORAGE_ENV_VARS = (
+    "BUCKET_NAME",
+    "APP_AWS_REGION",
+    "APP_AWS_ACCESS_KEY",
+    "APP_AWS_SECRET_KEY",
+    "DEV_AWS_ENDPOINT",
+    "APP_GCS_PROJECT_ID",
+    "APP_GCS_CLIENT_EMAIL",
+    "APP_GCS_PRIVATE_KEY",
+    "APP_AZURE_STORAGE_ACCOUNT",
+    "APP_AZURE_STORAGE_ACCESS_KEY",
+)
+
+
+@pytest.fixture
+def postgres_env(monkeypatch: pytest.MonkeyPatch, fresh_data_layer_state):
+    """Configure DATABASE_URL only: no storage client, no timeout override."""
+    for name in _STORAGE_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("DATABASE_COMMAND_TIMEOUT", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x")
+    return monkeypatch
+
+
+def test_get_data_layer_reads_command_timeout_from_env(postgres_env):
+    from chainlit.data.chainlit_data_layer import ChainlitDataLayer
+
+    postgres_env.setenv("DATABASE_COMMAND_TIMEOUT", "5")
+
+    data_layer = get_data_layer()
+
+    assert isinstance(data_layer, ChainlitDataLayer)
+    assert data_layer.command_timeout == 5.0
+
+
+def test_get_data_layer_command_timeout_defaults_to_60(postgres_env):
+    from chainlit.data.chainlit_data_layer import ChainlitDataLayer
+
+    data_layer = get_data_layer()
+
+    assert isinstance(data_layer, ChainlitDataLayer)
+    assert data_layer.command_timeout == 60.0
+
+
+def test_get_data_layer_command_timeout_zero_disables_it(postgres_env):
+    from chainlit.data.chainlit_data_layer import ChainlitDataLayer
+
+    postgres_env.setenv("DATABASE_COMMAND_TIMEOUT", "0")
+
+    data_layer = get_data_layer()
+
+    assert isinstance(data_layer, ChainlitDataLayer)
+    assert data_layer.command_timeout is None
+
+
+def test_get_data_layer_invalid_command_timeout_raises(postgres_env):
+    postgres_env.setenv("DATABASE_COMMAND_TIMEOUT", "abc")
+
+    with pytest.raises(ValueError, match="DATABASE_COMMAND_TIMEOUT"):
+        get_data_layer()
+
+
+def test_get_data_layer_invalid_command_timeout_fails_before_storage_client(
+    postgres_env,
+):
+    postgres_env.setenv("DATABASE_COMMAND_TIMEOUT", "abc")
+    postgres_env.setenv("APP_AWS_REGION", "us-east-1")
+    postgres_env.setenv("APP_AWS_ACCESS_KEY", "key")
+    postgres_env.setenv("APP_AWS_SECRET_KEY", "secret")
+    s3_client = Mock()
+    postgres_env.setattr("chainlit.data.storage_clients.s3.S3StorageClient", s3_client)
+
+    with pytest.raises(ValueError, match="DATABASE_COMMAND_TIMEOUT"):
+        get_data_layer()
+
+    s3_client.assert_not_called()

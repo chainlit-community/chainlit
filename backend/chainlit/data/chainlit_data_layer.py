@@ -1,4 +1,7 @@
+import asyncio
 import json
+import math
+import os
 import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
@@ -36,22 +39,149 @@ if TYPE_CHECKING:
 
 ISO_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
+# Seconds. Bounds each SQL query (asyncpg command_timeout) and each pool
+# acquire, which also bounds the wait for a cancelled query on release:
+# past it asyncpg terminates the connection instead of holding it forever.
+# So a query on an unresponsive connection can take up to about twice this.
+DEFAULT_COMMAND_TIMEOUT: float = 60.0
+# Seconds. Bound on Pool.close(); after it the pool is terminated.
+POOL_CLOSE_TIMEOUT: float = 10.0
+COMMAND_TIMEOUT_ENV = "DATABASE_COMMAND_TIMEOUT"
+
+
+def validate_command_timeout(value: Optional[float]) -> Optional[float]:
+    """Return ``value`` as a float, or None to disable the timeout.
+
+    Accepts None or a finite number greater than zero; bools are rejected.
+    """
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        # asyncpg itself accepts NaN, which would disable the timeout silently.
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(
+            "command_timeout must be a positive number of seconds or None, "
+            f"got {value!r}"
+        )
+    return float(value)
+
+
+def command_timeout_from_env() -> Optional[float]:
+    """Read the command timeout from ``DATABASE_COMMAND_TIMEOUT``.
+
+    Unset or blank gives DEFAULT_COMMAND_TIMEOUT; 0 or "none" disables it.
+    """
+    raw = os.environ.get(COMMAND_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return DEFAULT_COMMAND_TIMEOUT
+    if raw.lower() == "none":
+        return None
+    try:
+        value = float(raw)
+        return None if value == 0 else validate_command_timeout(value)
+    except ValueError:
+        raise ValueError(
+            f"{COMMAND_TIMEOUT_ENV} must be a positive number of seconds, "
+            f"0 or 'none', got {raw!r}"
+        ) from None
+
+
+def _pool_is_closing(pool: Any) -> bool:
+    # Only a real "closing" answer counts, so that a mock or custom pool
+    # assigned to ``layer.pool`` (whose is_closing() may be missing or return
+    # a truthy mock) is kept rather than replaced by a new asyncpg pool.
+    is_closing = getattr(pool, "is_closing", None)
+    return callable(is_closing) and is_closing() is True
+
 
 class ChainlitDataLayer(BaseDataLayer):
+    """Built-in Postgres data layer, backed by an asyncpg connection pool.
+
+    Each query, each wait for a connection from the pool, and each wait for
+    another caller to finish opening the pool is limited to
+    ``command_timeout`` seconds (60 by default; ``None`` disables it). On an
+    unresponsive connection a timed-out query can take up to about twice that
+    to fail, because asyncpg then waits up to ``command_timeout`` for the
+    cancellation before terminating the connection. When the layer is built
+    from ``DATABASE_URL``, ``DATABASE_COMMAND_TIMEOUT`` sets it.
+
+    Connection errors are logged and re-raised without closing the pool:
+    asyncpg discards the broken connection and opens a new one on the next
+    acquire. A pool that was closed elsewhere is replaced on the next query.
+    Closing the pool in ``cleanup()`` and ``close()`` is bounded by
+    ``POOL_CLOSE_TIMEOUT`` seconds; closing the storage client is not.
+    """
+
+    # Class-level defaults keep subclasses that skip super().__init__ working.
+    pool: Optional[asyncpg.Pool] = None
+    command_timeout: Optional[float] = DEFAULT_COMMAND_TIMEOUT
+    _pool_lock: Optional[asyncio.Lock] = None
+    _pool_lock_loop: Optional[asyncio.AbstractEventLoop] = None
+
     def __init__(
         self,
         database_url: str,
         storage_client: Optional[BaseStorageClient] = None,
         show_logger: bool = False,
+        *,
+        command_timeout: Optional[float] = DEFAULT_COMMAND_TIMEOUT,
     ):
         self.database_url = database_url
-        self.pool: Optional[asyncpg.Pool] = None
+        self.pool = None
         self.storage_client = storage_client
         self.show_logger = show_logger
+        self.command_timeout = validate_command_timeout(command_timeout)
+        self._pool_lock = None
+        self._pool_lock_loop = None
 
     async def connect(self):
         if not self.pool:
-            self.pool = await asyncpg.create_pool(self.database_url)
+            self.pool = await asyncpg.create_pool(
+                self.database_url, command_timeout=self.command_timeout
+            )
+
+    def _get_pool_lock(self) -> asyncio.Lock:
+        # An asyncio.Lock binds to the loop it is first contended in, and the
+        # same layer may be used from successive event loops.
+        loop = asyncio.get_running_loop()
+        if self._pool_lock is None or self._pool_lock_loop is not loop:
+            self._pool_lock = asyncio.Lock()
+            self._pool_lock_loop = loop
+        return self._pool_lock
+
+    async def _ensure_pool(self) -> "asyncpg.Pool":
+        pool = self.pool
+        if pool is not None and not _pool_is_closing(pool):
+            return pool
+        lock = self._get_pool_lock()
+        # Bound only the wait for the lock, so that callers queued behind a
+        # slow or failing connect() do not each wait for every attempt ahead.
+        try:
+            async with asyncio.timeout(self.command_timeout):
+                await lock.acquire()
+        except TimeoutError:
+            logger.error(
+                f"Timed out after {self.command_timeout}s waiting for the "
+                "database connection pool"
+            )
+            raise
+        try:
+            if self.pool is not None and _pool_is_closing(self.pool):
+                logger.warning("Database connection pool was closed; opening a new one")
+                self.pool = None
+            if self.pool is None:
+                # Under the lock so that concurrent callers, including
+                # overridden connect() methods, create a single pool.
+                await self.connect()
+            if self.pool is None:
+                raise RuntimeError("connect() did not create a connection pool")
+            return self.pool
+        finally:
+            lock.release()
 
     async def get_current_timestamp(self) -> datetime:
         return datetime.now()
@@ -59,11 +189,9 @@ class ChainlitDataLayer(BaseDataLayer):
     async def execute_query(
         self, query: str, params: Union[Dict, None] = None
     ) -> List[Dict[str, Any]]:
-        if not self.pool:
-            await self.connect()
-
+        pool = await self._ensure_pool()
         try:
-            async with self.pool.acquire() as connection:  # type: ignore
+            async with pool.acquire(timeout=self.command_timeout) as connection:
                 try:
                     if params:
                         records = await connection.fetch(query, *params.values())
@@ -77,9 +205,18 @@ class ChainlitDataLayer(BaseDataLayer):
             asyncpg.exceptions.ConnectionDoesNotExistError,
             asyncpg.exceptions.InterfaceError,
         ) as e:
-            # Handle connection issues by cleaning up and rethrowing
+            # asyncpg drops a lost connection itself and opens a new one on the
+            # next acquire. Closing the whole pool here would wait for every
+            # borrowed connection, possibly forever.
             logger.error(f"Connection error: {e!s}")
-            await self.cleanup()
+            raise
+        except TimeoutError as e:
+            limit = (
+                f" after {self.command_timeout}s"
+                if self.command_timeout is not None
+                else ""
+            )
+            logger.error(f"Database timeout{limit}: {e!s}")
             raise
 
     async def get_user(self, identifier: str) -> Optional[PersistedUser]:
@@ -731,16 +868,31 @@ class ChainlitDataLayer(BaseDataLayer):
         return ""
 
     async def cleanup(self):
-        """Cleanup database connections"""
-        if self.pool:
-            logger.debug("Cleaning up connection pool")
-            await self.pool.close()
-            self.pool = None
+        """Close the connection pool, terminating it if it does not close in time."""
+        # Detach before awaiting so a pool opened meanwhile is not discarded
+        # and a concurrent cleanup() does not close the same pool twice.
+        pool, self.pool = self.pool, None
+        if pool is None:
+            return
+        logger.debug("Cleaning up connection pool")
+        try:
+            await asyncio.wait_for(pool.close(), POOL_CLOSE_TIMEOUT)
+        except Exception as e:  # includes TimeoutError; CancelledError propagates
+            logger.warning(
+                f"Database connection pool did not close cleanly ({e!r}); "
+                "terminating it"
+            )
+            try:
+                pool.terminate()
+            except Exception:
+                logger.exception("Failed to terminate database connection pool")
 
     async def close(self) -> None:
-        if self.storage_client:
-            await self.storage_client.close()
-        await self.cleanup()
+        try:
+            if self.storage_client:
+                await self.storage_client.close()
+        finally:
+            await self.cleanup()
 
 
 def truncate(text: Optional[str], max_length: int = 255) -> Optional[str]:

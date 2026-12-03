@@ -30,7 +30,13 @@ def get_data_layer():
                 # When @data_layer is configured, call it to get data layer.
                 _data_layer = config.code.data_layer()
             elif database_url := os.environ.get("DATABASE_URL"):
-                from .chainlit_data_layer import ChainlitDataLayer
+                from .chainlit_data_layer import (
+                    ChainlitDataLayer,
+                    command_timeout_from_env,
+                )
+
+                # Before any storage client is built, so a bad value fails fast.
+                command_timeout = command_timeout_from_env()
 
                 bucket_name = os.environ.get("BUCKET_NAME")
 
@@ -89,7 +95,9 @@ def get_data_layer():
                     )
 
                 _data_layer = ChainlitDataLayer(
-                    database_url=database_url, storage_client=storage_client
+                    database_url=database_url,
+                    storage_client=storage_client,
+                    command_timeout=command_timeout,
                 )
             elif os.environ.get("LITERAL_API_KEY"):
                 warnings.warn(

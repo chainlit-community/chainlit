@@ -1,9 +1,14 @@
+import asyncio
 import json
+import logging
+import time
 from datetime import datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
+import asyncpg  # type: ignore
 import pytest
 
+import chainlit.data.chainlit_data_layer as cdl
 from chainlit.data.chainlit_data_layer import ChainlitDataLayer
 from chainlit.data.dynamodb import DynamoDBDataLayer
 
@@ -444,3 +449,404 @@ async def test_create_step_uses_nullif_for_output_and_input():
     assert "NULLIF(EXCLUDED.input, '')" in source, (
         "input should use NULLIF to treat empty string as NULL"
     )
+
+
+# --- Pool resilience -------------------------------------------------------
+
+
+class FakeConnection:
+    def __init__(self, side_effect=None):
+        if side_effect is None:
+            self.fetch = AsyncMock(return_value=[{"ok": 1}])
+        else:
+            self.fetch = AsyncMock(side_effect=side_effect)
+
+
+class _FakeAcquire:
+    def __init__(self, pool, timeout):
+        self.pool = pool
+        self.timeout = timeout
+
+    async def __aenter__(self):
+        self.pool.acquire_timeouts.append(self.timeout)
+        if self.pool.acquire_error is not None:
+            raise self.pool.acquire_error
+        self.pool.acquired += 1
+        return self.pool.connection
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+
+class FakePool:
+    def __init__(self, connection=None, close=None):
+        self.connection = connection or FakeConnection()
+        self.closing = False
+        self.acquire_error = None
+        self.acquired = 0
+        self.acquire_timeouts = []
+        self.close = close or AsyncMock()
+        self.terminate = Mock()
+
+    def acquire(self, timeout=None):
+        return _FakeAcquire(self, timeout)
+
+    def is_closing(self):
+        return self.closing
+
+
+def _layer_with_pool(pool, **kwargs):
+    layer = ChainlitDataLayer("postgresql://fake", **kwargs)
+    layer.pool = pool  # type: ignore[assignment]
+    return layer
+
+
+def _gated_close():
+    """A pool close() that blocks until the returned event is set."""
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def close():
+        started.set()
+        await release.wait()
+
+    return close, started, release
+
+
+@pytest.fixture
+def fake_create_pool(monkeypatch):
+    calls = []
+
+    async def create_pool(dsn, **kwargs):
+        calls.append(kwargs)
+        await asyncio.sleep(0.05)
+        return FakePool()
+
+    monkeypatch.setattr(cdl.asyncpg, "create_pool", create_pool)
+    return calls
+
+
+class TestPoolResilience:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            asyncpg.exceptions.ConnectionDoesNotExistError(
+                "connection was closed in the middle of operation"
+            ),
+            asyncpg.exceptions.InterfaceError("connection is closed"),
+        ],
+    )
+    async def test_connection_error_is_reraised_and_pool_kept(self, error, caplog):
+        pool = FakePool(FakeConnection(side_effect=[error, [{"ok": 1}]]))
+        layer = _layer_with_pool(pool)
+
+        with caplog.at_level(logging.ERROR, logger="chainlit"):
+            with pytest.raises(type(error)):
+                await layer.execute_query("SELECT 1")
+
+        pool.close.assert_not_called()
+        pool.terminate.assert_not_called()
+        assert layer.pool is pool
+        assert await layer.execute_query("SELECT 1") == [{"ok": 1}]
+        assert "Connection error" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_acquire_interface_error_is_reraised_and_pool_kept(self):
+        pool = FakePool()
+        pool.acquire_error = asyncpg.exceptions.InterfaceError("connection is closed")
+        layer = _layer_with_pool(pool)
+
+        with pytest.raises(asyncpg.exceptions.InterfaceError):
+            await layer.execute_query("SELECT 1")
+
+        pool.close.assert_not_called()
+        pool.terminate.assert_not_called()
+        assert layer.pool is pool
+
+    @pytest.mark.asyncio
+    async def test_closing_pool_is_replaced(self, monkeypatch, caplog):
+        old_pool = FakePool()
+        old_pool.closing = True
+        new_pool = FakePool()
+
+        async def create_pool(dsn, **kwargs):
+            return new_pool
+
+        monkeypatch.setattr(cdl.asyncpg, "create_pool", create_pool)
+        layer = _layer_with_pool(old_pool)
+
+        with caplog.at_level(logging.WARNING, logger="chainlit"):
+            assert await layer.execute_query("SELECT 1") == [{"ok": 1}]
+
+        assert layer.pool is new_pool
+        assert new_pool.acquired == 1
+        assert old_pool.acquired == 0
+        old_pool.close.assert_not_awaited()
+        assert "opening a new one" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_single_pool_created_under_concurrency(self, fake_create_pool):
+        layer = ChainlitDataLayer("postgresql://fake")
+
+        results = await asyncio.gather(
+            *[layer.execute_query("SELECT 1") for _ in range(5)]
+        )
+
+        assert len(fake_create_pool) == 1
+        assert results == [[{"ok": 1}]] * 5
+        assert layer.pool.acquired == 5  # type: ignore[union-attr]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("kwargs", "expected"),
+        [({}, 60.0), ({"command_timeout": 5}, 5.0), ({"command_timeout": None}, None)],
+    )
+    async def test_timeouts_are_passed_through(
+        self, fake_create_pool, kwargs, expected
+    ):
+        layer = ChainlitDataLayer("postgresql://fake", **kwargs)
+
+        await layer.execute_query("SELECT 1")
+
+        assert fake_create_pool == [{"command_timeout": expected}]
+        assert layer.command_timeout == expected
+        assert layer.pool.acquire_timeouts == [expected]  # type: ignore[union-attr]
+
+    @pytest.mark.parametrize("value", [0, -1, True, float("nan"), float("inf"), "abc"])
+    def test_constructor_rejects_invalid_timeout(self, value):
+        with pytest.raises(ValueError, match="command_timeout"):
+            ChainlitDataLayer("postgresql://fake", command_timeout=value)
+
+    def test_positional_constructor_keeps_default_timeout(self):
+        layer = ChainlitDataLayer("postgresql://x", None, False)
+
+        assert layer.database_url == "postgresql://x"
+        assert layer.storage_client is None
+        assert layer.show_logger is False
+        assert layer.command_timeout == 60.0
+
+    @pytest.mark.asyncio
+    async def test_subclass_without_super_init_can_query(self):
+        class CustomLayer(ChainlitDataLayer):
+            def __init__(self, database_url):
+                self.database_url = database_url
+
+            async def connect(self):
+                self.pool = FakePool()  # type: ignore[assignment]
+
+        layer = CustomLayer("postgresql://fake")
+
+        assert await layer.execute_query("SELECT 1") == [{"ok": 1}]
+        assert layer.pool.acquire_timeouts == [60.0]  # type: ignore[union-attr]
+
+    @pytest.mark.asyncio
+    async def test_subclass_connect_without_pool_raises(self):
+        class NoPoolLayer(ChainlitDataLayer):
+            async def connect(self):
+                pass
+
+        layer = NoPoolLayer("postgresql://fake")
+
+        with pytest.raises(RuntimeError, match="did not create a connection pool"):
+            await layer.execute_query("SELECT 1")
+
+    @pytest.mark.asyncio
+    async def test_cleanup_is_bounded(self, monkeypatch):
+        # raising=False so the test fails on the hang, not the name, on old code.
+        monkeypatch.setattr(cdl, "POOL_CLOSE_TIMEOUT", 0.05, raising=False)
+
+        async def close_forever():
+            await asyncio.Event().wait()
+
+        pool = FakePool(close=close_forever)
+        layer = _layer_with_pool(pool)
+
+        await asyncio.wait_for(layer.cleanup(), 1)
+
+        pool.terminate.assert_called_once()
+        assert layer.pool is None
+
+        await asyncio.wait_for(layer.cleanup(), 1)
+        pool.terminate.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_cleanup_does_not_overwrite_new_pool(self):
+        close, started, release = _gated_close()
+        old_pool = FakePool(close=close)
+        new_pool = FakePool()
+        layer = _layer_with_pool(old_pool)
+
+        task = asyncio.create_task(layer.cleanup())
+        await asyncio.wait_for(started.wait(), 1)
+        layer.pool = new_pool  # type: ignore[assignment]
+        release.set()
+        await asyncio.wait_for(task, 1)
+
+        assert layer.pool is new_pool
+        old_pool.terminate.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_close_cleans_up_when_storage_close_fails(self):
+        storage_client = Mock()
+        storage_client.close = AsyncMock(side_effect=RuntimeError("storage down"))
+        pool = FakePool()
+        layer = _layer_with_pool(pool, storage_client=storage_client)
+
+        with pytest.raises(RuntimeError, match="storage down"):
+            await layer.close()
+
+        pool.close.assert_awaited_once()
+        assert layer.pool is None
+
+    @pytest.mark.asyncio
+    async def test_timeout_is_reraised_and_pool_kept(self, caplog):
+        pool = FakePool(FakeConnection(side_effect=[TimeoutError()]))
+        layer = _layer_with_pool(pool)
+
+        with caplog.at_level(logging.ERROR, logger="chainlit"):
+            with pytest.raises(TimeoutError):
+                await layer.execute_query("SELECT 1")
+
+        pool.close.assert_not_called()
+        assert layer.pool is pool
+        assert "Database timeout" in caplog.text
+
+    def test_pool_lock_works_across_event_loops(self, fake_create_pool):
+        layer = ChainlitDataLayer("postgresql://fake")
+
+        async def first_queries():
+            # Two concurrent first queries contend for the pool lock.
+            return await asyncio.gather(
+                layer.execute_query("SELECT 1"), layer.execute_query("SELECT 1")
+            )
+
+        assert asyncio.run(first_queries()) == [[{"ok": 1}]] * 2
+        asyncio.run(layer.cleanup())
+        assert asyncio.run(first_queries()) == [[{"ok": 1}]] * 2
+        assert len(fake_create_pool) == 2
+
+    @pytest.mark.asyncio
+    async def test_wait_for_pool_lock_is_bounded(self, caplog):
+        connecting = asyncio.Event()
+        never = asyncio.Event()
+
+        class SlowConnectLayer(ChainlitDataLayer):
+            async def connect(self):
+                connecting.set()
+                await never.wait()
+
+        layer = SlowConnectLayer("postgresql://fake", command_timeout=0.1)
+        first = asyncio.create_task(layer.execute_query("SELECT 1"))
+        try:
+            await asyncio.wait_for(connecting.wait(), 1)
+            started = time.monotonic()
+            with caplog.at_level(logging.ERROR, logger="chainlit"):
+                with pytest.raises(TimeoutError):
+                    await layer.execute_query("SELECT 1")
+            assert time.monotonic() - started < 0.5
+            assert "waiting for the database connection pool" in caplog.text
+        finally:
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+
+        # The cancelled holder released the lock.
+        assert not layer._pool_lock.locked()  # type: ignore[union-attr]
+
+    @pytest.mark.asyncio
+    async def test_failed_connects_are_not_serialised(self, monkeypatch):
+        async def failing_create_pool(dsn, **kwargs):
+            await asyncio.sleep(0.3)
+            raise OSError("connection refused")
+
+        monkeypatch.setattr(cdl.asyncpg, "create_pool", failing_create_pool)
+        layer = ChainlitDataLayer("postgresql://fake", command_timeout=0.5)
+
+        started = time.monotonic()
+        results = await asyncio.gather(
+            *[layer.execute_query("SELECT 1") for _ in range(5)],
+            return_exceptions=True,
+        )
+        elapsed = time.monotonic() - started
+
+        # Serialised, five 0.3 s attempts would take 1.5 s; bounded, the
+        # callers still queued at 0.5 s give up then. Expect about 0.6 s.
+        assert elapsed < 1.1
+        assert all(isinstance(r, (OSError, TimeoutError)) for r in results)
+        assert any(isinstance(r, TimeoutError) for r in results)
+        assert layer.pool is None
+
+    @pytest.mark.asyncio
+    async def test_mock_pool_is_kept(self, monkeypatch):
+        monkeypatch.setattr(
+            cdl.asyncpg, "create_pool", AsyncMock(side_effect=AssertionError)
+        )
+        connection = MagicMock()
+        connection.fetch = AsyncMock(return_value=[{"ok": 1}])
+        pool = MagicMock()
+        pool.acquire.return_value.__aenter__.return_value = connection
+        layer = _layer_with_pool(pool)
+
+        assert await layer.execute_query("SELECT 1") == [{"ok": 1}]
+        assert layer.pool is pool
+        pool.acquire.assert_called_once_with(timeout=60.0)
+
+    @pytest.mark.asyncio
+    async def test_pool_without_is_closing_is_kept(self, monkeypatch):
+        monkeypatch.setattr(
+            cdl.asyncpg, "create_pool", AsyncMock(side_effect=AssertionError)
+        )
+        inner = FakePool()
+
+        class BarePool:
+            def acquire(self, timeout=None):
+                return inner.acquire(timeout)
+
+        pool = BarePool()
+        layer = _layer_with_pool(pool)
+
+        assert await layer.execute_query("SELECT 1") == [{"ok": 1}]
+        assert layer.pool is pool
+        assert inner.acquired == 1
+
+    @pytest.mark.asyncio
+    async def test_timeout_log_without_limit(self, caplog):
+        pool = FakePool(FakeConnection(side_effect=[TimeoutError()]))
+        layer = _layer_with_pool(pool, command_timeout=None)
+
+        with caplog.at_level(logging.ERROR, logger="chainlit"):
+            with pytest.raises(TimeoutError):
+                await layer.execute_query("SELECT 1")
+
+        assert "Database timeout:" in caplog.text
+        assert "None" not in caplog.text
+
+
+class TestCommandTimeoutFromEnv:
+    def test_unset_gives_default(self, monkeypatch):
+        monkeypatch.delenv("DATABASE_COMMAND_TIMEOUT", raising=False)
+        assert cdl.command_timeout_from_env() == 60.0
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("", 60.0),
+            ("  ", 60.0),
+            ("0", None),
+            ("0.0", None),
+            ("00", None),
+            ("none", None),
+            ("None", None),
+            ("2.5", 2.5),
+        ],
+    )
+    def test_valid_values(self, monkeypatch, raw, expected):
+        monkeypatch.setenv("DATABASE_COMMAND_TIMEOUT", raw)
+        assert cdl.command_timeout_from_env() == expected
+
+    @pytest.mark.parametrize("raw", ["-1", "abc", "nan", "inf"])
+    def test_invalid_values(self, monkeypatch, raw):
+        monkeypatch.setenv("DATABASE_COMMAND_TIMEOUT", raw)
+        with pytest.raises(ValueError, match="DATABASE_COMMAND_TIMEOUT"):
+            cdl.command_timeout_from_env()
