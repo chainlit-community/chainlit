@@ -202,6 +202,17 @@ async def test_create_element_pdf_inline_disposition(
     mock_chainlit_context, data_layer: SQLAlchemyDataLayer
 ):
     """PDF elements must get content_disposition=inline for Azure Blob iframe rendering."""
+    from unittest.mock import create_autospec
+
+    from chainlit.data.storage_clients.base import BaseStorageClient
+
+    # The in-tree clients declare `content_disposition`; a plain spec'd mock
+    # shows `**kwargs`, which may hide a legacy client (see the parametrized
+    # test above).
+    storage = create_autospec(BaseStorageClient, instance=True)
+    storage.upload_file.return_value = {"url": "https://x", "object_key": "k"}
+    data_layer.storage_provider = storage
+
     async with mock_chainlit_context:
         pdf_element = Pdf(
             id=str(uuid.uuid4()),
@@ -212,8 +223,7 @@ async def test_create_element_pdf_inline_disposition(
         )
         await data_layer.create_element(pdf_element)
 
-    assert data_layer.storage_provider is not None
-    upload_file = cast(AsyncMock, data_layer.storage_provider.upload_file)
+    upload_file = cast(AsyncMock, storage.upload_file)
     upload_file.assert_awaited_once()
     upload_call = upload_file.await_args
     assert upload_call is not None
@@ -250,6 +260,14 @@ async def test_create_element_image_inline_disposition(
     mock_chainlit_context, data_layer: SQLAlchemyDataLayer
 ):
     """Image elements must get content_disposition=inline."""
+    from unittest.mock import create_autospec
+
+    from chainlit.data.storage_clients.base import BaseStorageClient
+
+    storage = create_autospec(BaseStorageClient, instance=True)
+    storage.upload_file.return_value = {"url": "https://x", "object_key": "k"}
+    data_layer.storage_provider = storage
+
     async with mock_chainlit_context:
         img_element = Image(
             id=str(uuid.uuid4()),
@@ -260,8 +278,7 @@ async def test_create_element_image_inline_disposition(
         )
         await data_layer.create_element(img_element)
 
-    assert data_layer.storage_provider is not None
-    upload_file = cast(AsyncMock, data_layer.storage_provider.upload_file)
+    upload_file = cast(AsyncMock, storage.upload_file)
     upload_file.assert_awaited_once()
     upload_call = upload_file.await_args
     assert upload_call is not None
@@ -278,6 +295,14 @@ async def test_create_element_svg_image_keeps_attachment_disposition(
     chainlit.file_serving's policy always serves it as a download,
     regardless of the element's type.
     """
+    from unittest.mock import create_autospec
+
+    from chainlit.data.storage_clients.base import BaseStorageClient
+
+    storage = create_autospec(BaseStorageClient, instance=True)
+    storage.upload_file.return_value = {"url": "https://x", "object_key": "k"}
+    data_layer.storage_provider = storage
+
     async with mock_chainlit_context:
         svg_element = Image(
             id=str(uuid.uuid4()),
@@ -288,8 +313,7 @@ async def test_create_element_svg_image_keeps_attachment_disposition(
         )
         await data_layer.create_element(svg_element)
 
-    assert data_layer.storage_provider is not None
-    upload_file = cast(AsyncMock, data_layer.storage_provider.upload_file)
+    upload_file = cast(AsyncMock, storage.upload_file)
     upload_file.assert_awaited_once()
     upload_call = upload_file.await_args
     assert upload_call is not None

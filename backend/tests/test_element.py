@@ -182,7 +182,7 @@ class TestElementBase:
         assert Element.infer_type_from_mime("image/svg+xml") == "image"
 
     @pytest.mark.parametrize(
-        "element_type,mime",
+        ("element_type", "mime"),
         [
             (Image, "image/png"),
             (Pdf, "application/pdf"),

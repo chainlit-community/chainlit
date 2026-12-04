@@ -238,7 +238,7 @@ async def test_chainlit_get_thread_tolerates_storage_read_url_error():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "element_type,mime", [(Image, "image/png"), (Pdf, "application/pdf")]
+    ("element_type", "mime"), [(Image, "image/png"), (Pdf, "application/pdf")]
 )
 async def test_create_element_uses_inline_disposition_for_browser_rendered_types(
     monkeypatch: pytest.MonkeyPatch,
