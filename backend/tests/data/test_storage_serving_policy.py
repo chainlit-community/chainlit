@@ -134,6 +134,12 @@ class LegacyStorageClient:
         ("text/html", "application/octet-stream"),
         # keeps its type: the frontend parses JSON responses (Plotly)
         ("application/json", "application/json"),
+        # unknown-type sentinels get the WHATWG "unknown-type sniffing
+        # algorithm" treatment on a storage origin without `nosniff`, which
+        # can resolve to text/html; never pass the sentinel through, with
+        # or without a client that can set an attachment disposition.
+        ("unknown/unknown", "application/octet-stream"),
+        ("application/unknown", "application/octet-stream"),
     ],
 )
 async def test_legacy_storage_client_still_works(

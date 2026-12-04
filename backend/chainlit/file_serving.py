@@ -37,6 +37,14 @@ _MIME_ESSENCE_RE = re.compile(
 _CHARSET_PARAM_RE = re.compile(
     r"^\s*charset\s*=\s*\"?([A-Za-z0-9._:-]{1,40})\"?\s*$", re.IGNORECASE
 )
+# A client that sent no meaningful type (an unset <input type=file>, or a
+# browser's generic default) rather than omitting it. Per the WHATWG MIME
+# Sniffing spec's "unknown-type sniffing algorithm", a response claiming
+# one of these gets sniffed more aggressively than an ordinary opaque
+# type, which can resolve to text/html; `*/*` is already rejected by
+# _MIME_ESSENCE_RE (the `*` isn't an allowed token character), listed here
+# only for clarity.
+_UNKNOWN_TYPE_SENTINELS = frozenset({"unknown/unknown", "application/unknown", "*/*"})
 
 
 _MAX_FILENAME_CHARS = 200
@@ -72,12 +80,19 @@ def mime_essence(mime: Optional[str]) -> str:
     return (mime or "").split(";", 1)[0].strip().lower()
 
 
+def is_valid_essence(essence: str) -> bool:
+    """Whether `essence` (already lowercase, no parameters) is a single
+    well-formed `type/subtype` token, as opposed to, for example, a
+    comma-separated list a browser may read as its last entry."""
+    return bool(_MIME_ESSENCE_RE.match(essence))
+
+
 def served_mime_type(claimed: Optional[str]) -> tuple[str, bool]:
     """Return the Content-Type to serve a file with, and whether it may be
     rendered inline."""
-    essence, *params = (claimed or "").split(";")
-    essence = essence.strip().lower()
-    if not _MIME_ESSENCE_RE.match(essence):
+    essence = mime_essence(claimed)
+    params = claimed.split(";")[1:] if claimed else []
+    if not is_valid_essence(essence) or essence in _UNKNOWN_TYPE_SENTINELS:
         return "application/octet-stream", False
     inline = essence in INLINE_SAFE_MIME_TYPES or (
         essence.startswith(INLINE_SAFE_MIME_PREFIXES) and not essence.endswith("+xml")

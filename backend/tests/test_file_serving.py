@@ -22,6 +22,15 @@ from chainlit.file_serving import (
         ("video/mp4, text/html", ("application/octet-stream", False)),
         ("", ("application/octet-stream", False)),
         (None, ("application/octet-stream", False)),
+        # unknown-type sentinels: per the WHATWG MIME Sniffing spec's
+        # "unknown-type sniffing algorithm", these trigger a deeper sniff
+        # that can resolve to text/html, unlike an ordinary opaque type
+        ("unknown/unknown", ("application/octet-stream", False)),
+        ("application/unknown", ("application/octet-stream", False)),
+        ("UNKNOWN/UNKNOWN", ("application/octet-stream", False)),
+        # already rejected by _MIME_ESSENCE_RE ("*" isn't a token
+        # character); kept here as an explicit regression test
+        ("*/*", ("application/octet-stream", False)),
     ],
 )
 def test_served_mime_type(claimed, expected):
@@ -85,6 +94,12 @@ def test_content_disposition_encodes_the_filename(filename, expected):
         (
             "video/mp4, text/html",
             None,
+            ("application/octet-stream", 'attachment; filename="f"'),
+        ),
+        # unknown-type sentinels: never inline, regardless of the caller
+        (
+            "unknown/unknown",
+            "inline",
             ("application/octet-stream", 'attachment; filename="f"'),
         ),
     ],
