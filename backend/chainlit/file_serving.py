@@ -47,8 +47,15 @@ _CHARSET_PARAM_RE = re.compile(
 # only for clarity.
 _UNKNOWN_TYPE_SENTINELS = frozenset({"unknown/unknown", "application/unknown", "*/*"})
 
-
-_MAX_FILENAME_CHARS = 200
+# Bounds the quoted (percent-encoded) `filename*=utf-8''...` value, not the
+# raw filename: a 4-byte UTF-8 character encodes to 12 bytes. S3 rejects a
+# PUT whose system-defined metadata (Content-Type, Content-Disposition, ...)
+# exceeds 2 KiB in total
+# (https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingMetadata.html#SysMetadata).
+# 1024 bytes leaves room for Content-Type and the "attachment; filename*=
+# utf-8''" boilerplate, other headers a storage client may set, and some
+# margin.
+_MAX_FILENAME_ENCODED_BYTES = 1024
 
 # Types a browser renders as a document that can run script (other than
 # SVG, which <img> needs under its own type). Storage providers serve
@@ -106,6 +113,41 @@ def served_mime_type(claimed: Optional[str]) -> tuple[str, bool]:
     return essence, inline
 
 
+def _encoded_byte_length(s: str) -> int:
+    return len(quote(s, safe="", errors="replace"))
+
+
+def _bound_encoded_bytes(name: str, max_bytes: int) -> str:
+    """Return the longest whole-character prefix of `name` whose
+    percent-encoded (RFC 8187 `quote(..., safe="")`) form is at most
+    `max_bytes` long. Truncates by removing whole characters, each
+    encoded independently, so this never splits a UTF-8 sequence or a
+    percent-escape."""
+    encoded_len = 0
+    kept = []
+    for ch in name:
+        piece_len = _encoded_byte_length(ch)
+        if encoded_len + piece_len > max_bytes:
+            break
+        encoded_len += piece_len
+        kept.append(ch)
+    return "".join(kept)
+
+
+def _bound_filename(filename: str, max_bytes: int) -> str:
+    """Bound `filename`'s percent-encoded form to `max_bytes`, keeping a
+    short extension (same rule as before: a `stem.ext` with `ext` at most
+    16 characters)."""
+    if _encoded_byte_length(filename) <= max_bytes:
+        return filename
+    stem, dot, ext = filename.rpartition(".")
+    if dot and stem and len(ext) <= 16:
+        budget = max_bytes - _encoded_byte_length(ext) - 1  # "."
+        if budget > 0:
+            return _bound_encoded_bytes(stem, budget) + "." + ext
+    return _bound_encoded_bytes(filename, max_bytes)
+
+
 def content_disposition(
     disposition_type: Literal["inline", "attachment"], filename: Optional[str]
 ) -> str:
@@ -113,14 +155,7 @@ def content_disposition(
     percent-encoded (RFC 6266 / RFC 8187), so it can't break the header."""
     if not filename:
         return disposition_type
-    # Bound the header's length (percent-encoding can triple it), keeping
-    # a short extension.
-    if len(filename) > _MAX_FILENAME_CHARS:
-        stem, dot, ext = filename.rpartition(".")
-        if dot and stem and len(ext) <= 16:
-            filename = stem[: _MAX_FILENAME_CHARS - len(ext) - 1] + "." + ext
-        else:
-            filename = filename[:_MAX_FILENAME_CHARS]
+    filename = _bound_filename(filename, _MAX_FILENAME_ENCODED_BYTES)
     # safe="": RFC 8187 allows no literal "/" in an extended value.
     # errors="replace": a lone surrogate must not make the upload fail.
     quoted = quote(filename, safe="", errors="replace")

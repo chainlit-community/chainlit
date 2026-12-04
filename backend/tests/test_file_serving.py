@@ -1,3 +1,5 @@
+from urllib.parse import unquote
+
 import pytest
 
 from chainlit.file_serving import (
@@ -116,16 +118,64 @@ def test_content_disposition_survives_a_lone_surrogate():
     )
 
 
-def test_content_disposition_bounds_the_filename():
+def _quoted_value(header: str) -> str:
+    """The `filename*=utf-8''...` value out of a Content-Disposition
+    header built with an extended (percent-encoded) filename."""
+    assert "filename*=utf-8''" in header
+    return header.split("filename*=utf-8''", 1)[1]
+
+
+def test_content_disposition_bounds_the_filename_in_encoded_bytes():
+    """A 2-byte UTF-8 character percent-encodes to 6 bytes (%XX%XX); the
+    bound is on that encoded form, not on the character count, since S3
+    rejects a PUT whose total system metadata exceeds 2 KiB."""
     value = content_disposition("attachment", "é" * 1000)
-    assert value.startswith("attachment; filename*=utf-8''")
-    assert value.count("%C3%A9") == 200
+    quoted = _quoted_value(value)
+    assert len(quoted) <= 1024
+    # actually exercises the bound (not a no-op on a short filename)
+    assert len(quoted) > 1000
+    # whole characters only: every byte group decodes back to "é"
+    assert unquote(quoted) == "é" * (len(quoted) // 6)
+
+
+def test_content_disposition_bounds_3byte_characters():
+    value = content_disposition("attachment", "€" * 1000 + ".txt")
+    quoted = _quoted_value(value)
+    assert len(quoted) <= 1024
+    assert quoted.endswith(".txt")
+    assert unquote(quoted).endswith(".txt")
+
+
+def test_content_disposition_bounds_4byte_characters():
+    value = content_disposition("attachment", "😀" * 1000 + ".pdf")
+    quoted = _quoted_value(value)
+    assert len(quoted) <= 1024
+    assert quoted.endswith(".pdf")
+    assert unquote(quoted).endswith(".pdf")
+
+
+def test_content_disposition_bounds_a_long_ascii_filename():
+    """An ASCII-only filename isn't percent-encoded at all (quote() of it
+    equals itself), so it keeps the plain `filename="..."` form; the byte
+    bound still applies to it."""
+    value = content_disposition("attachment", "a" * 2000 + ".txt")
+    assert value.startswith('attachment; filename="')
+    assert value.endswith('.txt"')
+    inner = value[len('attachment; filename="') : -1]
+    assert len(inner) <= 1024
+    assert len(inner) > 1000
 
 
 def test_content_disposition_keeps_the_extension_when_truncating():
-    value = content_disposition("attachment", "a" * 199 + "é.html")
-    assert value.rstrip('"').endswith(".html")
-    assert len(value) < 700
+    value = content_disposition("attachment", "a" * 1999 + "é.html")
+    # the truncated stem may end up pure ASCII (the lone "é" cut off),
+    # which keeps the plain `filename="..."` form instead of the extended
+    # one; either way the extension and the overall bound matter here.
+    if "filename*=utf-8''" in value:
+        assert unquote(_quoted_value(value)).endswith(".html")
+    else:
+        assert value.endswith('.html"')
+    assert len(value) < 1100
 
 
 class _DeclaresByKeyword:
