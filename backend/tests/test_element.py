@@ -180,6 +180,12 @@ class TestElementBase:
         assert Element.infer_type_from_mime("application/x-audio-ish") == "file"
         assert Element.infer_type_from_mime("IMAGE/PNG") == "image"
         assert Element.infer_type_from_mime("image/svg+xml") == "image"
+        # an essence that isn't a single well-formed type/subtype token is
+        # always a file: chainlit.file_serving stores it as an opaque
+        # attachment regardless of what it starts with, so it must not
+        # become a media element here either
+        assert Element.infer_type_from_mime("video/mp4, text/html") == "file"
+        assert Element.infer_type_from_mime("*/*") == "file"
 
     @pytest.mark.parametrize(
         ("element_type", "mime"),

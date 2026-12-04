@@ -22,7 +22,7 @@ from syncer import asyncio
 
 from chainlit.context import context
 from chainlit.data import get_data_layer
-from chainlit.file_serving import mime_essence, storage_object_headers
+from chainlit.file_serving import is_valid_essence, mime_essence, storage_object_headers
 from chainlit.logger import logger
 
 mime_types = {
@@ -207,8 +207,14 @@ class Element:
     def infer_type_from_mime(cls, mime_type: str):
         """Infer the element type from a mime type. Useful to know which element to instantiate from a file upload."""
         # Match the type itself, not a substring anywhere in the claimed
-        # MIME type (`text/html; x=image` is not an image).
+        # MIME type (`text/html; x=image` is not an image). An essence
+        # that isn't a single well-formed `type/subtype` token (such as
+        # `"video/mp4, text/html"`, which starts with "video/") is stored
+        # as an opaque download by chainlit.file_serving regardless of
+        # what it starts with, so it must not become a media element here.
         essence = mime_essence(mime_type)
+        if not is_valid_essence(essence):
+            return "file"
         if essence.startswith("image/"):
             return "image"
 
