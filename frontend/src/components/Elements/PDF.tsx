@@ -8,9 +8,11 @@ import {
   ZoomIn,
   ZoomOut
 } from 'lucide-react';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -49,11 +51,15 @@ export function PDFViewer({
   const [pageNumber, setPageNumber] = useState(Math.max(1, startPage || 1));
   const [scale, setScale] = useState(1.0);
   const [isHovered, setIsHovered] = useState(false);
+  // The PDF.js document PDF.js already loaded to render pages, kept so the
+  // download button can reuse its bytes instead of a second request.
+  const pdfRef = useRef<PDFDocumentProxy | null>(null);
 
-  function onDocumentLoadSuccess({ numPages }: { numPages: number }) {
-    setNumPages(numPages);
+  function onDocumentLoadSuccess(pdf: PDFDocumentProxy) {
+    pdfRef.current = pdf;
+    setNumPages(pdf.numPages);
     setPageNumber(
-      startPage && startPage >= 1 && startPage <= numPages ? startPage : 1
+      startPage && startPage >= 1 && startPage <= pdf.numPages ? startPage : 1
     );
   }
 
@@ -77,6 +83,17 @@ export function PDFViewer({
     e.stopPropagation();
     window.open(url, '_blank', 'noopener,noreferrer');
   };
+  const saveBlob = (blob: Blob) => {
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = name || '';
+    link.click();
+    // Give the browser time to actually start the download from this blob
+    // URL before it's revoked; some browsers process the click async.
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  };
+
   const handleDownload = async (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.stopPropagation();
     // Browsers ignore `download` on cross-origin links (e.g. S3/Azure storage
@@ -85,17 +102,32 @@ export function PDFViewer({
       return;
     }
     e.preventDefault();
+
+    // Prefer the bytes PDF.js already loaded to render pages: no extra
+    // request, and it still works when the storage URL allows navigation
+    // (so the PDF renders) but denies the cross-origin fetch below (CORS).
+    if (pdfRef.current) {
+      try {
+        const data = await pdfRef.current.getData();
+        saveBlob(new Blob([data], { type: 'application/pdf' }));
+        return;
+      } catch {
+        // fall through to fetching the URL directly
+      }
+    }
+
     try {
       const response = await fetch(url);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const blobUrl = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = name || '';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
+      saveBlob(await response.blob());
     } catch {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      // Best effort: open it in a new tab (this shows rather than saves
+      // the PDF, since it's served inline, but at least isn't a dead
+      // click). If that's blocked (e.g. a popup blocker), say so.
+      const opened = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        toast.error('Failed to download PDF');
+      }
     }
   };
 
