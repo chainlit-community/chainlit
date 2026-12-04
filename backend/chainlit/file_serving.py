@@ -102,8 +102,13 @@ def served_mime_type(claimed: Optional[str]) -> tuple[str, bool]:
     params = claimed.split(";")[1:] if claimed else []
     if not is_valid_essence(essence) or essence in _UNKNOWN_TYPE_SENTINELS:
         return "application/octet-stream", False
-    inline = essence in INLINE_SAFE_MIME_TYPES or (
-        essence.startswith(INLINE_SAFE_MIME_PREFIXES) and not essence.endswith("+xml")
+    # is_active_document already excludes image/svg+xml, the one "+xml"
+    # type that still renders (and must) under its own type. A type ending
+    # in a bare "/xml" (not "+xml"), such as audio/xml, is also an active
+    # document: the old `not essence.endswith("+xml")` check missed it.
+    inline = not is_active_document(essence) and (
+        essence in INLINE_SAFE_MIME_TYPES
+        or essence.startswith(INLINE_SAFE_MIME_PREFIXES)
     )
     # Keep a well-formed charset, so non-UTF-8 text isn't served as UTF-8
     # (Starlette adds `charset=utf-8` to text/* types that have none).

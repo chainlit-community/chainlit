@@ -35,6 +35,10 @@ from chainlit.file_serving import (
         # already rejected by _MIME_ESSENCE_RE ("*" isn't a token
         # character); kept here as an explicit regression test
         ("*/*", ("application/octet-stream", False)),
+        # active documents ending in a bare "/xml" (not "+xml") used to
+        # slip through the audio/video prefix check and come back inline
+        ("audio/xml", ("audio/xml", False)),
+        ("video/xml", ("video/xml", False)),
     ],
 )
 def test_served_mime_type(claimed, expected):
@@ -103,6 +107,19 @@ def test_content_disposition_encodes_the_filename(filename, expected):
         # unknown-type sentinels: never inline, regardless of the caller
         (
             "unknown/unknown",
+            "inline",
+            ("application/octet-stream", 'attachment; filename="f"'),
+        ),
+        # an active document ending in a bare "/xml" used to keep an
+        # earlier "inline" decision made before the opaque-type override;
+        # the opaque type and the disposition must agree
+        (
+            "audio/xml",
+            "inline",
+            ("application/octet-stream", 'attachment; filename="f"'),
+        ),
+        (
+            "video/xml",
             "inline",
             ("application/octet-stream", 'attachment; filename="f"'),
         ),
