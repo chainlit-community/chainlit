@@ -8,8 +8,9 @@ place, the Content-Type and Content-Disposition for such files: for
 storage provider.
 """
 
+import inspect
 import re
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from urllib.parse import quote
 
 # Types rendered inline: browsers display them without running script.
@@ -150,3 +151,38 @@ def storage_object_headers(
     if disposition_type is None:
         return mime, None
     return mime, content_disposition(disposition_type, filename)
+
+
+def declares_content_disposition(upload_file: Any) -> bool:
+    """Whether `upload_file` declares a `content_disposition` parameter by
+    name: a positional-or-keyword or keyword-only parameter named
+    `content_disposition`. A bare `**kwargs` does not count: a client that
+    only accepts arbitrary keywords may silently ignore ones it doesn't
+    recognize, so we can't be sure it persists this one."""
+    try:
+        params = inspect.signature(upload_file).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.name == "content_disposition"
+        and p.kind
+        in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        for p in params
+    )
+
+
+def downgrade_if_undeclared(mime: str, upload_file: Any) -> tuple[str, bool]:
+    """If `mime` is `image/svg+xml` and `upload_file` does not declare a
+    `content_disposition` parameter (see `declares_content_disposition`),
+    return `("application/octet-stream", True)`: SVG is the one
+    script-capable type a storage client might still store under its own
+    type even without a disposition, since `<img>` needs it to keep that
+    type. Otherwise return `(mime, False)`.
+
+    The caller is expected to log why when the second element is `True`.
+    """
+    if mime_essence(mime) == "image/svg+xml" and not declares_content_disposition(
+        upload_file
+    ):
+        return "application/octet-stream", True
+    return mime, False

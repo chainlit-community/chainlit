@@ -4,7 +4,7 @@ from collections import deque
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
 from chainlit.context import context
-from chainlit.file_serving import mime_essence, storage_object_headers
+from chainlit.file_serving import downgrade_if_undeclared, storage_object_headers
 from chainlit.logger import logger
 from chainlit.session import WebsocketSession
 
@@ -38,7 +38,15 @@ def queue_until_user_message():
 
 def _accepts_content_disposition(upload_file, var_keyword_counts: bool) -> bool:
     """Whether `upload_file` takes `content_disposition` by keyword: a
-    parameter of that name, or (if `var_keyword_counts`) a `**kwargs`."""
+    parameter of that name, or (if `var_keyword_counts`) a `**kwargs`.
+
+    This only decides whether the keyword can be *passed* without a
+    TypeError; it does not mean the client reliably *persists* it (a
+    `**kwargs` client may silently ignore keywords it doesn't recognize).
+    For that, see `chainlit.file_serving.declares_content_disposition`, used
+    below to decide whether a script-capable type needs a safer fallback
+    type instead.
+    """
     try:
         params = inspect.signature(upload_file).parameters.values()
     except (TypeError, ValueError):
@@ -71,11 +79,32 @@ async def upload_element_file(
     a client that takes `**kwargs` gets it, as before. Otherwise only a
     client that declares the parameter gets it, so a client that worked
     without it keeps working.
+
+    Either way, a client that doesn't *declare* `content_disposition` by
+    name can't be relied on to persist it: a `**kwargs` client may accept
+    the keyword and still silently drop it (it's still given the keyword,
+    for the data layers that always passed it, in case it does use it).
+    Active documents already get an opaque type regardless; SVG is the
+    other script-capable type that would otherwise keep its own type
+    (`<img>` needs it), so an undeclared client gets it as
+    `application/octet-stream` instead. Other types keep theirs: the
+    frontend parses `application/json` responses (Plotly and dataframe
+    elements).
     """
     stored_mime, disposition = storage_object_headers(mime, filename, safe_disposition)
     if disposition is None:
         return await storage.upload_file(
             object_key=object_key, data=data, mime=stored_mime, overwrite=True
+        )
+    stored_mime, downgraded = downgrade_if_undeclared(stored_mime, storage.upload_file)
+    if downgraded:
+        logger.warning(
+            "%s.upload_file does not declare a content_disposition parameter; "
+            "storing %r as application/octet-stream. Declare a "
+            "content_disposition parameter in upload_file (and persist it) "
+            "to keep SVG previews.",
+            type(storage).__name__,
+            filename,
         )
     if _accepts_content_disposition(
         storage.upload_file, var_keyword_counts=always_passed_disposition
@@ -87,19 +116,6 @@ async def upload_element_file(
             overwrite=True,
             content_disposition=disposition,
         )
-    # A storage client that doesn't declare `content_disposition` (or may
-    # not: `**kwargs`) can't be relied on to make this a download. Active documents already have an opaque type;
-    # SVG is the other type that runs script when opened, so it gets one
-    # too. Other types keep theirs: the frontend parses application/json
-    # responses (Plotly and dataframe elements).
-    if mime_essence(stored_mime) == "image/svg+xml":
-        logger.warning(
-            "%s.upload_file takes no content_disposition; storing %r as "
-            "application/octet-stream",
-            type(storage).__name__,
-            filename,
-        )
-        stored_mime = "application/octet-stream"
     return await storage.upload_file(
         object_key=object_key, data=data, mime=stored_mime, overwrite=True
     )

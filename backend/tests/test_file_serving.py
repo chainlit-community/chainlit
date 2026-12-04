@@ -2,6 +2,8 @@ import pytest
 
 from chainlit.file_serving import (
     content_disposition,
+    declares_content_disposition,
+    downgrade_if_undeclared,
     mime_essence,
     served_mime_type,
     storage_object_headers,
@@ -124,3 +126,65 @@ def test_content_disposition_keeps_the_extension_when_truncating():
     value = content_disposition("attachment", "a" * 199 + "é.html")
     assert value.rstrip('"').endswith(".html")
     assert len(value) < 700
+
+
+class _DeclaresByKeyword:
+    async def upload_file(
+        self, object_key, data, mime, overwrite, content_disposition=None
+    ):
+        pass
+
+
+class _DeclaresPositionalOnly:
+    async def upload_file(self, content_disposition=None, /, *, object_key, data, mime):
+        pass
+
+
+class _OnlyKwargs:
+    async def upload_file(self, **kwargs):
+        pass
+
+
+class _NoDisposition:
+    async def upload_file(self, object_key, data, mime, overwrite=True):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("client", "expected"),
+    [
+        (_DeclaresByKeyword(), True),
+        # positional-only doesn't count: it can't be passed by keyword
+        (_DeclaresPositionalOnly(), False),
+        (_OnlyKwargs(), False),
+        (_NoDisposition(), False),
+    ],
+)
+def test_declares_content_disposition(client, expected):
+    assert declares_content_disposition(client.upload_file) is expected
+
+
+@pytest.mark.parametrize(
+    "client", [_DeclaresPositionalOnly(), _OnlyKwargs(), _NoDisposition()]
+)
+def test_downgrade_if_undeclared_downgrades_svg_for_undeclared_clients(client):
+    assert downgrade_if_undeclared("image/svg+xml", client.upload_file) == (
+        "application/octet-stream",
+        True,
+    )
+
+
+def test_downgrade_if_undeclared_keeps_svg_for_a_declaring_client():
+    client = _DeclaresByKeyword()
+    assert downgrade_if_undeclared("image/svg+xml", client.upload_file) == (
+        "image/svg+xml",
+        False,
+    )
+
+
+def test_downgrade_if_undeclared_only_applies_to_svg():
+    client = _OnlyKwargs()
+    assert downgrade_if_undeclared("application/json", client.upload_file) == (
+        "application/json",
+        False,
+    )
