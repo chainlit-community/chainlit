@@ -206,6 +206,85 @@ class TestGCSStorageClient:
 
         assert blob.content_disposition == 'attachment; filename="x.html"'
 
+    @pytest.mark.asyncio
+    async def test_upload_file_with_subclass_missing_content_disposition_param(
+        self, mock_gcs_client
+    ):
+        """A subclass's sync_upload_file may still have the pre-#45
+        4-argument signature (object_key, data, mime, overwrite): the
+        inherited async upload_file always passed a 5th argument, so every
+        upload through such a subclass raised TypeError."""
+
+        class LegacySubclass(GCSStorageClient):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.calls = []
+
+            def sync_upload_file(self, object_key, data, mime, overwrite):
+                self.calls.append({"object_key": object_key, "mime": mime})
+                return super().sync_upload_file(object_key, data, mime, overwrite)
+
+        client = LegacySubclass(
+            bucket_name="test-bucket",
+            project_id="test-project",
+            client_email="test@example.com",
+            private_key="test-key",
+        )
+        blob = mock_gcs_client["blob"]
+        blob.reset_mock()
+        blob.content_disposition = None
+
+        result = await client.upload_file(
+            object_key="k",
+            data=b"x",
+            mime="image/png",
+            content_disposition='attachment; filename="p.png"',
+        )
+
+        # no TypeError, and the upload still happens
+        assert result["object_key"] == "k"
+        assert client.calls == [{"object_key": "k", "mime": "image/png"}]
+        # the subclass can't take content_disposition, so it is never
+        # delivered to GCS, same as a BaseStorageClient without the
+        # parameter
+        assert blob.content_disposition is None
+
+    @pytest.mark.asyncio
+    async def test_upload_file_with_subclass_downgrades_svg(self, mock_gcs_client):
+        """Can't make SVG a download through this subclass (no
+        content_disposition parameter), so it is stored under an opaque
+        type instead, the same fallback a custom BaseStorageClient without
+        the parameter gets."""
+
+        class LegacySubclass(GCSStorageClient):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.calls = []
+
+            def sync_upload_file(self, object_key, data, mime, overwrite):
+                self.calls.append({"object_key": object_key, "mime": mime})
+                return super().sync_upload_file(object_key, data, mime, overwrite)
+
+        client = LegacySubclass(
+            bucket_name="test-bucket",
+            project_id="test-project",
+            client_email="test@example.com",
+            private_key="test-key",
+        )
+        blob = mock_gcs_client["blob"]
+        blob.reset_mock()
+        blob.content_disposition = None
+
+        await client.upload_file(
+            object_key="k",
+            data=b"<svg></svg>",
+            mime="image/svg+xml",
+            content_disposition='attachment; filename="e.svg"',
+        )
+
+        assert client.calls == [{"object_key": "k", "mime": "application/octet-stream"}]
+        assert blob.content_disposition is None
+
     def test_sync_upload_file_string_data(self, mock_gcs_client):
         """Test uploading string data to GCS."""
         client = GCSStorageClient(

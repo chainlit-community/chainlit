@@ -6,6 +6,7 @@ from google.oauth2 import service_account
 
 from chainlit import make_async
 from chainlit.data.storage_clients.base import BaseStorageClient, storage_expiry_time
+from chainlit.file_serving import declares_content_disposition, downgrade_if_undeclared
 from chainlit.logger import logger
 
 
@@ -89,8 +90,34 @@ class GCSStorageClient(BaseStorageClient):
         overwrite: bool = True,
         content_disposition: str | None = None,
     ) -> Dict[str, Any]:
+        # A subclass may still override sync_upload_file with the pre-#45
+        # 4-argument signature (object_key, data, mime, overwrite): calling
+        # it with content_disposition, even as a keyword, raises TypeError.
+        # Only pass it to a sync_upload_file that declares the parameter;
+        # otherwise fall back the same way an undeclared BaseStorageClient
+        # does (SVG downgraded to application/octet-stream, with a
+        # warning), and call it the old way.
+        if content_disposition is not None:
+            mime, downgraded = downgrade_if_undeclared(mime, self.sync_upload_file)
+            if downgraded:
+                logger.warning(
+                    "%s.sync_upload_file does not declare a content_disposition "
+                    "parameter; storing %r as application/octet-stream. Declare "
+                    "a content_disposition parameter in sync_upload_file (and "
+                    "persist it) to keep SVG previews.",
+                    type(self).__name__,
+                    object_key,
+                )
+            if declares_content_disposition(self.sync_upload_file):
+                return await make_async(self.sync_upload_file)(
+                    object_key,
+                    data,
+                    mime,
+                    overwrite,
+                    content_disposition=content_disposition,
+                )
         return await make_async(self.sync_upload_file)(
-            object_key, data, mime, overwrite, content_disposition
+            object_key, data, mime, overwrite
         )
 
     def sync_delete_file(self, object_key: str) -> bool:
