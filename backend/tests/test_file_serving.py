@@ -1,4 +1,4 @@
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -202,6 +202,54 @@ def test_content_disposition_keeps_the_extension_when_truncating():
     else:
         assert value.endswith('.html"')
     assert len(value) < 1100
+
+
+@pytest.mark.parametrize(
+    "filename",
+    ["é" * 5_000_000 + ".txt", "é" * 5_000_000, "a" * 5_000_000 + ".pdf"],
+    ids=["non-ascii-with-ext", "non-ascii-no-ext", "ascii-with-ext"],
+)
+def test_content_disposition_never_encodes_a_huge_filename_whole(monkeypatch, filename):
+    """A client can upload a file with a multi-megabyte name. Bounding it
+    must not percent-encode the whole name first (several times its size
+    in memory): only as many characters as can fit are encoded."""
+    import chainlit.file_serving as file_serving
+
+    real_quote = file_serving.quote
+    longest = 0
+
+    def counting_quote(s, *args, **kwargs):
+        nonlocal longest
+        longest = max(longest, len(s))
+        return real_quote(s, *args, **kwargs)
+
+    monkeypatch.setattr(file_serving, "quote", counting_quote)
+    value = content_disposition("attachment", filename)
+    assert longest <= 1024
+    assert len(value) < 1100
+
+
+def test_bound_filename_matches_whole_name_bounding():
+    """Encoding only what can fit gives the same result as bounding the
+    whole name the straightforward way."""
+    from chainlit.file_serving import _bound_encoded_bytes, _bound_filename
+
+    for name in [
+        "é" * 1000 + ".txt",
+        "a" * 2000,
+        "a" * 1999 + "é.html",
+        ".hidden" + "é" * 1000,
+        "x." + "é" * 1000,
+        "😀" * 300 + "." + "b" * 16,
+        "😀" * 300 + "." + "b" * 17,
+    ]:
+        stem, dot, ext = name.rpartition(".")
+        if dot and stem and len(ext) <= 16:
+            budget = 1024 - len(quote(ext, safe="", errors="replace")) - 1
+            expected = _bound_encoded_bytes(stem, budget) + "." + ext
+        else:
+            expected = _bound_encoded_bytes(name, 1024)
+        assert _bound_filename(name, 1024) == expected
 
 
 class _DeclaresByKeyword:

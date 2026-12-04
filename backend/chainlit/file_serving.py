@@ -146,15 +146,22 @@ def _bound_encoded_bytes(name: str, max_bytes: int) -> str:
 def _bound_filename(filename: str, max_bytes: int) -> str:
     """Bound `filename`'s percent-encoded form to `max_bytes`, keeping a
     short extension (same rule as before: a `stem.ext` with `ext` at most
-    16 characters)."""
-    if _encoded_byte_length(filename) <= max_bytes:
+    16 characters).
+
+    The filename comes from the client and can be megabytes long. Every
+    character encodes to at least one byte, so at most `max_bytes` of them
+    can fit: only that many (plus the extension) are ever encoded, never
+    the whole name."""
+    if len(filename) <= max_bytes and _encoded_byte_length(filename) <= max_bytes:
         return filename
-    stem, dot, ext = filename.rpartition(".")
-    if dot and stem and len(ext) <= 16:
+    dot = filename.rfind(".")
+    if dot > 0 and len(filename) - dot - 1 <= 16:
+        ext = filename[dot + 1 :]
         budget = max_bytes - _encoded_byte_length(ext) - 1  # "."
         if budget > 0:
+            stem = filename[: min(dot, budget)]
             return _bound_encoded_bytes(stem, budget) + "." + ext
-    return _bound_encoded_bytes(filename, max_bytes)
+    return _bound_encoded_bytes(filename[:max_bytes], max_bytes)
 
 
 def content_disposition(
