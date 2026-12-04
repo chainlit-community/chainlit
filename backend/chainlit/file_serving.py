@@ -35,8 +35,12 @@ INLINE_SAFE_MIME_PREFIXES = ("audio/", "video/")
 _MIME_ESSENCE_RE = re.compile(
     r"^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$"
 )
+# charset names are ASCII (IANA registry); re.ASCII keeps lookalike
+# Unicode letters such as U+212A KELVIN SIGN (casefolds to "k" under
+# IGNORECASE without it) from matching and producing a header Starlette
+# can't encode as latin-1.
 _CHARSET_PARAM_RE = re.compile(
-    r"^\s*charset\s*=\s*\"?([A-Za-z0-9._:-]{1,40})\"?\s*$", re.IGNORECASE
+    r"^\s*charset\s*=\s*\"?([A-Za-z0-9._:-]{1,40})\"?\s*$", re.IGNORECASE | re.ASCII
 )
 # A client that sent no meaningful type (an unset <input type=file>, or a
 # browser's generic default) rather than omitting it. Per the WHATWG MIME

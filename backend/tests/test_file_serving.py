@@ -53,6 +53,14 @@ def test_mime_essence(mime, expected):
     assert mime_essence(mime) == expected
 
 
+def test_served_mime_type_drops_a_non_ascii_lookalike_charset():
+    """U+212A KELVIN SIGN casefolds to "k" under re.IGNORECASE, so without
+    re.ASCII the charset matcher would accept it and produce a header
+    Starlette can't encode as latin-1. The valid essence must still
+    survive even though the malformed charset parameter is dropped."""
+    assert served_mime_type("text/plain; charset=\u212a") == ("text/plain", True)
+
+
 @pytest.mark.parametrize(
     ("filename", "expected"),
     [
