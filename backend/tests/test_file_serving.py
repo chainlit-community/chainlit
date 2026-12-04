@@ -6,6 +6,7 @@ from chainlit.file_serving import (
     content_disposition,
     declares_content_disposition,
     downgrade_if_undeclared,
+    is_valid_essence,
     mime_essence,
     served_mime_type,
     storage_object_headers,
@@ -263,3 +264,10 @@ def test_downgrade_if_undeclared_only_applies_to_svg():
         "application/json",
         False,
     )
+
+
+def test_is_valid_essence():
+    assert is_valid_essence("image/png")
+    assert not is_valid_essence("video/mp4, text/html")
+    assert not is_valid_essence("*/*")
+    assert not is_valid_essence("")
