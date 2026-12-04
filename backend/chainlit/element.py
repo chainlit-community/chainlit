@@ -22,7 +22,7 @@ from syncer import asyncio
 
 from chainlit.context import context
 from chainlit.data import get_data_layer
-from chainlit.file_serving import is_valid_essence, mime_essence, storage_object_headers
+from chainlit.file_serving import is_valid_essence, mime_essence
 from chainlit.logger import logger
 
 mime_types = {
@@ -75,11 +75,12 @@ class Element:
     type: ClassVar[ElementType]
     # Element types the frontend renders as media (an <img>, <audio>,
     # <video> or the PDF viewer), so they should display inline from their
-    # storage URL rather than download. `get_content_disposition` is the
-    # safety-checked gate on top of this: a type here whose actual content
-    # is not one `chainlit.file_serving` considers script-free (for
-    # example an "image" element that is really an SVG) still does not get
-    # `"inline"`.
+    # storage URL rather than download. See get_content_disposition: this
+    # is only a preference, not the safety decision. The actual gate (a
+    # type here whose actual content is not one chainlit.file_serving
+    # considers script-free, for example an "image" element that is
+    # really an SVG, still does not get "inline") is applied at the
+    # upload boundary, not here.
     _BROWSER_RENDERED_TYPES: ClassVar[frozenset[ElementType]] = frozenset(
         {"image", "pdf", "audio", "video"}
     )
@@ -230,29 +231,35 @@ class Element:
         else:
             return "file"
 
-    def get_content_disposition(self) -> Literal["inline"] | None:
-        """Return the HTTP Content-Disposition to store this element's
-        content with on a storage provider: `"inline"` for one of the
-        `_BROWSER_RENDERED_TYPES` (image, pdf, audio, video elements, which
-        the frontend renders as media rather than offers as a download),
-        `None` otherwise, which a data layer stores as `"attachment"`.
+    @classmethod
+    def get_content_disposition(cls) -> Literal["inline"] | None:
+        """Return this element type's preferred HTTP Content-Disposition
+        for persisted blob content: `"inline"` for one of the
+        `_BROWSER_RENDERED_TYPES` (image, pdf, audio, video, which the
+        frontend renders as media rather than offers as a download),
+        `None` otherwise.
 
-        The type check alone is not a safety check: whether `"inline"` is
-        actually safe to grant is `chainlit.file_serving`'s call, not this
-        method's. We ask `storage_object_headers` for it, so a type here
-        whose actual content is not script-free under its policy (for
-        example an "image" element that is really an uploaded SVG or HTML
-        file) still gets `None` (CVE-2026-110699), even though its type
-        requested `"inline"`. This is independent of `Element.display` (UI
-        placement: inline/side/page); the frontend renders media by
-        `element.type`, not by this header.
+        This is only a preference, not a safety decision: whether
+        `"inline"` is actually granted is
+        `chainlit.file_serving.storage_object_headers`'s call, applied at
+        the upload boundary (`chainlit.data.utils.upload_element_file`),
+        which only grants it within its script-free allowlist. An "image"
+        element whose actual content is not script-free under that policy
+        (for example an uploaded SVG or HTML file) still does not get
+        `"inline"` in practice (CVE-2026-110699), even though this method
+        says `"inline"` for its type; a custom data layer that persists
+        elements itself, rather than through `upload_element_file`, must
+        apply that same policy to keep the guarantee. `None` does not
+        necessarily mean a data layer stores `"attachment"` either: the
+        SQLAlchemy and DynamoDB data layers set no `Content-Disposition`
+        at all for a type the policy already considers script-free (for
+        example `text/plain`), leaving the storage provider's default.
+
+        This is independent of `Element.display` (UI placement:
+        inline/side/page); the frontend renders media by `element.type`,
+        not by this header.
         """
-        if self.type not in self._BROWSER_RENDERED_TYPES:
-            return None
-        _, disposition = storage_object_headers(
-            self.mime, None, safe_disposition="inline"
-        )
-        return "inline" if disposition == "inline" else None
+        return "inline" if cls.type in cls._BROWSER_RENDERED_TYPES else None
 
     async def _create(self, persist=True) -> bool:
         if self.persisted and not self.updatable:
