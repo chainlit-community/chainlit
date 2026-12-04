@@ -111,14 +111,16 @@ describe('PDFViewer download', () => {
         throw new TypeError('Failed to fetch');
       })
     );
-    const openSpy = vi.spyOn(window, 'open').mockReturnValue(window);
+    const opened = { opener: window } as unknown as Window;
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(opened);
+    const toastSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
     render(<PDFViewer url={url} name="report.pdf" persistentToolbar />);
 
     fireEvent.click(screen.getByTitle('Download PDF'));
 
-    await waitFor(() =>
-      expect(openSpy).toHaveBeenCalledWith(url, '_blank', 'noopener,noreferrer')
-    );
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith(url, '_blank'));
+    expect(opened.opener).toBeNull();
+    expect(toastSpy).not.toHaveBeenCalled();
     expect(clickSpy).not.toHaveBeenCalled();
   });
 

@@ -123,9 +123,13 @@ export function PDFViewer({
     } catch {
       // Best effort: open it in a new tab (this shows rather than saves
       // the PDF, since it's served inline, but at least isn't a dead
-      // click). If that's blocked (e.g. a popup blocker), say so.
-      const opened = window.open(url, '_blank', 'noopener,noreferrer');
-      if (!opened) {
+      // click). If that's blocked (e.g. a popup blocker), say so. No
+      // 'noopener' feature: with it, window.open always returns null, so
+      // a blocked popup couldn't be told apart; the opener is cut instead.
+      const opened = window.open(url, '_blank');
+      if (opened) {
+        opened.opener = null;
+      } else {
         toast.error('Failed to download PDF');
       }
     }
