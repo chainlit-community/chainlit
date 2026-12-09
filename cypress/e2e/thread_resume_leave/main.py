@@ -5,6 +5,7 @@ import chainlit as cl
 import chainlit.data as cl_data
 from chainlit.data.utils import queue_until_user_message
 from chainlit.element import Element, ElementDict
+from chainlit.server import app
 from chainlit.step import StepDict
 from chainlit.types import (
     Feedback,
@@ -175,6 +176,21 @@ def auth(username: str, password: str) -> Optional[cl.User]:
     return None
 
 
+# Ids of the threads the server resumed. The DOM can hide a stale resume that a
+# newer connect supersedes before its messages render, so the spec reads this.
+RESUMED: List[str] = []
+
+
+@app.get("/test/resumed")
+async def resumed():
+    return {"resumed": RESUMED}
+
+
+# This module loads after `server.py` registered its `/{full_path:path}` SPA
+# catch-all, which would swallow the route above. Move it to the front.
+app.router.routes.insert(0, app.router.routes.pop())
+
+
 @cl.set_chat_profiles
 async def chat_profile():
     return [
@@ -191,6 +207,7 @@ async def start():
 
 @cl.on_chat_resume
 async def on_resume(thread: ThreadDict):
+    RESUMED.append(thread["id"])
     await cl.Message(f"Resumed: {thread['name']}").send()
 
 
