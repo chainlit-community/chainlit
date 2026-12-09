@@ -429,6 +429,24 @@ class TestWebsocketSession:
         assert session.restored is False
         assert session.mcp_sessions == {}
 
+    def test_websocket_session_start_new_turn_resets_spontaneous_count(self):
+        """A new turn resets the turn-scoped spontaneous-upload count, so
+        the next message may carry `max_files` uploads again
+        (GHSA-f3f2-5682-4f8p)."""
+        session = WebsocketSession(
+            id="ws_id",
+            socket_id="socket_123",
+            emit=Mock(),
+            emit_call=Mock(),
+            user_env={},
+            client_type="webapp",
+        )
+
+        assert session.spontaneous_file_count == 0
+        session.spontaneous_file_count = 20
+        session.start_new_turn()
+        assert session.spontaneous_file_count == 0
+
     def test_websocket_session_language_detection(self):
         """Test WebsocketSession language detection from HTTP headers."""
         session = WebsocketSession(

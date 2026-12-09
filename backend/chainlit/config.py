@@ -273,6 +273,12 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
 DEFAULT_ROOT_PATH = ""
 
+# Default maximum number of files a session may hold through spontaneous
+# uploads, applied when `features.spontaneous_file_upload.max_files` is
+# unset. This matches the `max_files` in the generated `config.toml`.
+# Deployers can change it in `config.toml`.
+DEFAULT_MAX_FILES = 20
+
 
 class RunSettings(BaseModel):
     # Name of the module (python file) used in the run command

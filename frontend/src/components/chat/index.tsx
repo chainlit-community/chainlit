@@ -119,13 +119,17 @@ const Chat = () => {
             );
           })
           .catch((error) => {
-            toast.error(
-              `${t('chat.fileUpload.errors.failed')} ${file.name}: ${
-                typeof error === 'object' && error !== null
-                  ? (error.message ?? error)
-                  : error
-              }`
-            );
+            // A deliberate cancel already toasts "cancelled" and removes
+            // the attachment; don't also toast it as a failure.
+            if (error !== 'Upload cancelled') {
+              toast.error(
+                `${t('chat.fileUpload.errors.failed')} ${file.name}: ${
+                  typeof error === 'object' && error !== null
+                    ? (error.message ?? error)
+                    : error
+                }`
+              );
+            }
             setAttachments((prev) =>
               prev.filter((attachment) => attachment.id !== id)
             );

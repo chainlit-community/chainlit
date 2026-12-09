@@ -292,6 +292,13 @@ export class ChainlitAPI extends APIBase {
         reject('Upload error');
       };
 
+      xhr.onabort = function () {
+        // Without this, an aborted upload leaves the promise pending
+        // forever: callers waiting on every upload in a batch (e.g.
+        // Promise.allSettled) would never resolve.
+        reject('Upload cancelled');
+      };
+
       xhr.send(formData);
     });
 

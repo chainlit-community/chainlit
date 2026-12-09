@@ -74,6 +74,51 @@ const CircularProgress = ({ value }: { value: number }) => {
   );
 };
 
+interface SucceededUpload {
+  key: string;
+  fileRef: IFileRef;
+}
+
+// A file's identity across retries: the user re-selects the same files,
+// which creates new File objects, so match on name, size and last
+// modified time.
+const fileKey = (file: File) =>
+  `${file.name}|${file.size}|${file.lastModified}`;
+
+// The files in `files` that still need uploading: those with no
+// successful upload yet, counting occurrences so the same file selected
+// twice is uploaded twice.
+const pendingFiles = (files: File[], succeeded: SucceededUpload[]): File[] => {
+  const used = new Map<string, number>();
+  return files.filter((file) => {
+    const key = fileKey(file);
+    const have = succeeded.filter((s) => s.key === key).length;
+    const consumed = used.get(key) ?? 0;
+    if (consumed < have) {
+      used.set(key, consumed + 1);
+      return false;
+    }
+    return true;
+  });
+};
+
+// The file references for `files`, in selection order, drawn from
+// `pool` in upload order. Entries without a reference yet yield
+// undefined.
+const refsForFiles = (
+  files: File[],
+  pool: SucceededUpload[]
+): (IFileRef | undefined)[] => {
+  const used = new Map<string, number>();
+  return files.map((file) => {
+    const key = fileKey(file);
+    const entries = pool.filter((s) => s.key === key);
+    const index = used.get(key) ?? 0;
+    used.set(key, index + 1);
+    return entries[index]?.fileRef;
+  });
+};
+
 const _AskFileButton = ({
   askUser,
   uploadFile,
@@ -82,6 +127,11 @@ const _AskFileButton = ({
   const { t } = useTranslation();
 
   const [uploads, setUploads] = useState<UploadState[]>([]);
+  // Files that uploaded successfully in an earlier attempt, kept across
+  // retries so a retry only re-uploads the files that failed.
+  const [succeededUploads, setSucceededUploads] = useState<SucceededUpload[]>(
+    []
+  );
 
   const uploading = uploads.some((upload) => !upload.uploaded);
   const progress = uploads.reduce(
@@ -92,9 +142,22 @@ const _AskFileButton = ({
   const onResolved = (files: File[]) => {
     if (uploading) return;
 
+    // Files that already uploaded keep their reference: only the files
+    // that failed are uploaded again, so a retry does not spend a
+    // second quota slot on a file that is already in (GHSA-f3f2-5682-4f8p).
+    const pending = pendingFiles(files, succeededUploads);
+
+    if (pending.length === 0) {
+      const refs = refsForFiles(files, succeededUploads);
+      if (refs.every(Boolean)) {
+        askUser.callback(refs as IFileRef[]);
+      }
+      return;
+    }
+
     const promises: Promise<IFileRef>[] = [];
 
-    const newUploads = files.map((file, index) => {
+    const newUploads = pending.map((file, index) => {
       const { xhr, promise } = uploadFile(
         file,
         (progress) => {
@@ -113,9 +176,27 @@ const _AskFileButton = ({
       return { progress: 0, uploaded: false, cancel: () => xhr.abort() };
     });
 
-    Promise.all(promises)
-      .then((fileRefs) => askUser.callback(fileRefs))
-      .catch((error) => {
+    // allSettled, not all: a single failure must not discard the
+    // references of the files that uploaded successfully.
+    Promise.allSettled(promises).then((results) => {
+      const newlySucceeded: SucceededUpload[] = results
+        .map((result, index) =>
+          result.status === 'fulfilled'
+            ? { key: fileKey(pending[index]), fileRef: result.value }
+            : undefined
+        )
+        .filter((s): s is SucceededUpload => !!s);
+      const allSucceeded = [...succeededUploads, ...newlySucceeded];
+      setSucceededUploads(allSucceeded);
+
+      const refs = refsForFiles(files, allSucceeded);
+      if (refs.every(Boolean)) {
+        askUser.callback(refs as IFileRef[]);
+      } else {
+        const firstFailure = results.find(
+          (result) => result.status === 'rejected'
+        ) as PromiseRejectedResult | undefined;
+        const error = firstFailure?.reason;
         onError(
           `${t('chat.fileUpload.errors.failed')}: ${
             typeof error === 'object' && error !== null
@@ -123,11 +204,9 @@ const _AskFileButton = ({
               : error
           }`
         );
-        setUploads((prev) => {
-          prev.forEach((u) => u.cancel());
-          return [];
-        });
-      });
+      }
+      setUploads([]);
+    });
 
     setUploads(newUploads);
   };

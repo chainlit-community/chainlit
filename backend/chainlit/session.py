@@ -182,10 +182,36 @@ class BaseSession:
 
         self.files: Dict[str, FileDict] = {}
         self.files_spec: Dict[str, AskFileSpec] = {}
+        # Files uploaded per AskFileMessage, keyed by the ask's step id
+        # (`AskFileSpec.step_id`). Enforces `AskFileSpec.max_files`. The
+        # key is the step id, not the ask's parent message id, so two
+        # asks sent inside the same callback do not share a quota.
+        self.spec_file_counts: Dict[str, int] = {}
+        # Files uploaded by the user through `POST /project/file` in the
+        # current turn, i.e. since the last user message. Counted
+        # separately from `files`: files persisted for assistant-generated
+        # elements share the `files` store but must not consume the
+        # spontaneous-upload quota. The cap is turn-scoped, not
+        # session-wide: a session-wide cap is a follow-up, not part of
+        # this contract (GHSA-f3f2-5682-4f8p).
+        self.spontaneous_file_count: int = 0
 
         self.id = id
 
         self.chat_settings: Dict[str, Any] = {}
+
+    def start_new_turn(self) -> None:
+        """Mark the start of a new conversation turn.
+
+        Resets the turn-scoped spontaneous-upload count: each turn (one
+        user message) may carry at most
+        `features.spontaneous_file_upload.max_files` spontaneous uploads.
+        Called when a user message is received, before it is processed,
+        so files attached to the message just sent were counted against
+        the turn that ended, and files attached to the next message
+        count against the new one.
+        """
+        self.spontaneous_file_count = 0
 
     @property
     def files_dir(self):

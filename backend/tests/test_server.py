@@ -3,6 +3,7 @@ import datetime
 import logging
 import os
 import pathlib
+import threading
 from pathlib import Path
 from typing import Callable
 from unittest.mock import AsyncMock, Mock, create_autospec, mock_open
@@ -896,6 +897,507 @@ def test_upload_file_size_uses_session_config(
     )
 
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("max_files", "existing_files", "expected_status"),
+    [
+        (2, 1, 200),
+        (2, 2, 400),
+        (3, 2, 200),
+        (3, 3, 400),
+        (0, 0, 400),
+    ],
+)
+def test_upload_file_max_files_check(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    max_files: int,
+    existing_files: int,
+    expected_status: int,
+):
+    """Spontaneous uploads are rejected once the current turn already
+    holds `max_files` spontaneous uploads (GHSA-f3f2-5682-4f8p)."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=True, max_files=max_files),
+    )
+    mock_session_get_by_id_patched.spontaneous_file_count = existing_files
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params={"session_id": mock_session_get_by_id_patched.id},
+    )
+
+    assert response.status_code == expected_status
+    if expected_status == 400:
+        mock_session_get_by_id_patched.persist_file.assert_not_called()
+    else:
+        assert (
+            mock_session_get_by_id_patched.spontaneous_file_count
+            == existing_files + 1
+        )
+
+
+@pytest.mark.parametrize(
+    ("existing_files", "expected_status"),
+    [
+        (19, 200),
+        (20, 400),
+    ],
+)
+def test_upload_file_max_files_default(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    existing_files: int,
+    expected_status: int,
+):
+    """When the config leaves max_files unset, the default of 20 applies:
+    the 20th file in a turn is allowed, the 21st is rejected."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=True),
+    )
+    mock_session_get_by_id_patched.spontaneous_file_count = existing_files
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params={"session_id": mock_session_get_by_id_patched.id},
+    )
+
+    assert response.status_code == expected_status
+    if expected_status == 400:
+        mock_session_get_by_id_patched.persist_file.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("spec_max_files", "already_uploaded", "expected_status"),
+    [
+        (1, 0, 200),
+        (1, 1, 400),
+        (2, 1, 200),
+        (2, 2, 400),
+        (0, 0, 400),
+    ],
+)
+def test_upload_file_ask_spec_max_files_check(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    spec_max_files: int,
+    already_uploaded: int,
+    expected_status: int,
+):
+    """AskFileMessage uploads are capped at the spec's own max_files, even
+    when spontaneous uploads are disabled (GHSA-f3f2-5682-4f8p)."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=False),
+    )
+    mock_session_get_by_id_patched.files_spec = {
+        "mocked_parent_id": AskFileSpec(
+            step_id="mocked_file_spec",
+            timeout=1,
+            type="file",
+            accept=["text/plain"],
+            max_files=spec_max_files,
+            max_size_mb=10,
+        )
+    }
+    mock_session_get_by_id_patched.spec_file_counts = {
+        "mocked_file_spec": already_uploaded
+    }
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params={
+            "session_id": mock_session_get_by_id_patched.id,
+            "ask_parent_id": "mocked_parent_id",
+        },
+    )
+
+    assert response.status_code == expected_status
+    if expected_status == 400:
+        mock_session_get_by_id_patched.persist_file.assert_not_called()
+
+
+def test_upload_file_generated_elements_do_not_consume_quota(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Files persisted for assistant-generated elements do not count
+    against the spontaneous-upload quota (GHSA-f3f2-5682-4f8p)."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=True, max_files=1),
+    )
+    # One generated element already in the session's file store, but no
+    # spontaneous upload has happened yet.
+    mock_session_get_by_id_patched.files = {
+        "generated_id": {"id": "generated_id"}
+    }
+    mock_session_get_by_id_patched.spontaneous_file_count = 0
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params={"session_id": mock_session_get_by_id_patched.id},
+    )
+
+    assert response.status_code == 200
+    mock_session_get_by_id_patched.persist_file.assert_called_once()
+
+
+def test_upload_file_sequential_asks_do_not_share_quota(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Two AskFileMessages sent inside the same callback share a parent
+    id but have different step ids, so the second ask's first upload is
+    not rejected by the first ask's quota (GHSA-f3f2-5682-4f8p)."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=False),
+    )
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+    params = {
+        "session_id": mock_session_get_by_id_patched.id,
+        "ask_parent_id": "mocked_parent_id",
+    }
+
+    mock_session_get_by_id_patched.files_spec = {
+        "mocked_parent_id": AskFileSpec(
+            step_id="mocked_step_one",
+            timeout=1,
+            type="file",
+            accept=["text/plain"],
+            max_files=1,
+            max_size_mb=10,
+        )
+    }
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 200
+    assert mock_session_get_by_id_patched.spec_file_counts == {
+        "mocked_step_one": 1
+    }
+
+    # The second ask in the same callback: same parent id, new step id.
+    mock_session_get_by_id_patched.files_spec = {
+        "mocked_parent_id": AskFileSpec(
+            step_id="mocked_step_two",
+            timeout=1,
+            type="file",
+            accept=["text/plain"],
+            max_files=1,
+            max_size_mb=10,
+        )
+    }
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 200
+    assert mock_session_get_by_id_patched.spec_file_counts == {
+        "mocked_step_one": 1,
+        "mocked_step_two": 1,
+    }
+
+
+def test_upload_file_failed_persist_releases_slot(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A slot reserved for an upload whose persistence then fails is
+    given back, so the failed upload does not consume quota
+    (GHSA-f3f2-5682-4f8p)."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=True, max_files=1),
+    )
+    mock_session_get_by_id_patched.spontaneous_file_count = 0
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        side_effect=RuntimeError("disk full")
+    )
+    params = {"session_id": mock_session_get_by_id_patched.id}
+
+    failing_client = TestClient(app, raise_server_exceptions=False)
+    response = failing_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 500
+    assert mock_session_get_by_id_patched.spontaneous_file_count == 0
+
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 200
+    assert mock_session_get_by_id_patched.spontaneous_file_count == 1
+
+
+def test_upload_file_new_turn_accepts_more_files(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A new turn resets the spontaneous-upload count: once the turn's
+    `max_files` uploads are used, further uploads are rejected until
+    the next turn starts, and then they are accepted again
+    (GHSA-f3f2-5682-4f8p).
+
+    The turn boundary itself (the socket handler resetting the count
+    when a user message is received) is covered in test_session.py;
+    here the count is reset directly to simulate that boundary.
+    """
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=True, max_files=1),
+    )
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+    params = {"session_id": mock_session_get_by_id_patched.id}
+
+    # First file of the turn: accepted.
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 200
+    assert mock_session_get_by_id_patched.spontaneous_file_count == 1
+
+    # Second file in the same turn: rejected.
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("g.txt", b"y", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 400
+    assert mock_session_get_by_id_patched.spontaneous_file_count == 1
+
+    # The next turn starts (the socket handler calls `start_new_turn`
+    # when a user message is received): the count resets and uploads
+    # are accepted again.
+    mock_session_get_by_id_patched.spontaneous_file_count = 0
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("g.txt", b"y", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 200
+    assert mock_session_get_by_id_patched.spontaneous_file_count == 1
+
+
+def test_upload_file_ask_retry_after_partial_failure(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """In an AskFileMessage batch, a file that uploaded successfully
+    keeps its slot while a failed file's slot is freed, so retrying the
+    failed file succeeds instead of hitting the limit
+    (GHSA-f3f2-5682-4f8p)."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=False),
+    )
+    mock_session_get_by_id_patched.files_spec = {
+        "mocked_parent_id": AskFileSpec(
+            step_id="mocked_file_spec",
+            timeout=1,
+            type="file",
+            accept=["text/plain"],
+            max_files=2,
+            max_size_mb=10,
+        )
+    }
+    mock_session_get_by_id_patched.spec_file_counts = {}
+    params = {
+        "session_id": mock_session_get_by_id_patched.id,
+        "ask_parent_id": "mocked_parent_id",
+    }
+
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+    # First file of the batch succeeds and keeps its slot.
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("a.txt", b"a", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 200
+
+    # Second file fails to persist: its slot is released.
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        side_effect=RuntimeError("disk full")
+    )
+    failing_client = TestClient(app, raise_server_exceptions=False)
+    response = failing_client.post(
+        "/project/file",
+        files={"file": ("b.txt", b"b", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 500
+    assert mock_session_get_by_id_patched.spec_file_counts == {
+        "mocked_file_spec": 1
+    }
+
+    # Retrying the failed file succeeds: the good file's slot is
+    # untouched and the retry takes the freed slot, not a third one.
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("b.txt", b"b", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 200
+    assert mock_session_get_by_id_patched.spec_file_counts == {
+        "mocked_file_spec": 2
+    }
+
+
+def test_upload_file_cancelled_persist_releases_slot(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A slot reserved for an upload whose persistence is cancelled is
+    given back, so the cancelled upload does not consume quota
+    (GHSA-f3f2-5682-4f8p)."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=True, max_files=1),
+    )
+    mock_session_get_by_id_patched.spontaneous_file_count = 0
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        side_effect=asyncio.CancelledError()
+    )
+    params = {"session_id": mock_session_get_by_id_patched.id}
+
+    cancelling_client = TestClient(app, raise_server_exceptions=False)
+    # The CancelledError is contained by the ASGI layer (the client sees
+    # a 500); what matters is that the reserved slot is given back.
+    response = cancelling_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 500
+    assert mock_session_get_by_id_patched.spontaneous_file_count == 0
+
+    # And the slot is usable again afterwards.
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        return_value={"id": "id", "name": "f", "type": "text/plain", "size": 1}
+    )
+    response = test_client.post(
+        "/project/file",
+        files={"file": ("f.txt", b"x", "text/plain")},
+        params=params,
+    )
+    assert response.status_code == 200
+    assert mock_session_get_by_id_patched.spontaneous_file_count == 1
+
+
+def test_upload_file_concurrent_uploads_respect_limit(
+    test_client: TestClient,
+    test_config: ChainlitConfig,
+    mock_session_get_by_id_patched: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Two concurrent uploads with max_files=1 do not both pass: the
+    slot is reserved atomically before persistence, so exactly one
+    succeeds and the other is rejected (GHSA-f3f2-5682-4f8p)."""
+    monkeypatch.setattr(
+        test_config.features,
+        "spontaneous_file_upload",
+        SpontaneousFileUploadFeature(enabled=True, max_files=1),
+    )
+    mock_session_get_by_id_patched.spontaneous_file_count = 0
+
+    async def slow_persist(**kwargs):
+        await asyncio.sleep(0.05)
+        return {"id": "id", "name": "f", "type": "text/plain", "size": 1}
+
+    mock_session_get_by_id_patched.persist_file = AsyncMock(
+        side_effect=slow_persist
+    )
+
+    barrier = threading.Barrier(2)
+    results = []
+
+    def post_file():
+        barrier.wait(timeout=5)
+        client = TestClient(app)
+        response = client.post(
+            "/project/file",
+            files={"file": ("f.txt", b"x", "text/plain")},
+            params={"session_id": mock_session_get_by_id_patched.id},
+        )
+        results.append(response.status_code)
+
+    threads = [threading.Thread(target=post_file) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert sorted(results) == [200, 400]
+    assert mock_session_get_by_id_patched.spontaneous_file_count == 1
 
 
 @pytest.mark.parametrize(

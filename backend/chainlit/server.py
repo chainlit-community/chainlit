@@ -46,6 +46,7 @@ from chainlit.config import (
     APP_ROOT,
     BACKEND_ROOT,
     DEFAULT_HOST,
+    DEFAULT_MAX_FILES,
     FILES_DIRECTORY,
     PACKAGE_ROOT,
     config,
@@ -2047,9 +2048,26 @@ async def upload_file(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
-        file_response = await session.persist_file(
-            name=file.filename, content=content, mime=file.content_type
-        )
+        try:
+            reserve_file_slot(session, spec)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+        try:
+            file_response = await session.persist_file(
+                name=file.filename, content=content, mime=file.content_type
+            )
+        except asyncio.CancelledError:
+            # Cancellation frees the slot too: CancelledError inherits
+            # from BaseException, not Exception, so it would otherwise
+            # bypass the handler below and leak the reservation.
+            release_file_slot(session, spec)
+            raise
+        except Exception:
+            # Persistence failed after the slot was reserved: give the
+            # slot back so the failed upload does not consume quota.
+            release_file_slot(session, spec)
+            raise
 
         return JSONResponse(content=file_response)
     finally:
@@ -2064,7 +2082,10 @@ def validate_file_upload(
     for a specific message.
 
     The config is the one in effect for the session of the current Chainlit
-    context (see `get_session_config`), else the global config.
+    context (see `get_session_config`), else the global config. The file
+    count limit is not checked here: it is enforced by
+    `reserve_file_slot`, which checks and reserves atomically just before
+    persistence.
 
     Args:
         file (UploadFile): The file to validate.
@@ -2142,6 +2163,83 @@ def validate_file_size(
         max_size_mb = feature.max_size_mb
     if file.size is not None and file.size > max_size_mb * 1024 * 1024:
         raise ValueError("File size too large")
+
+
+def get_file_count_limit(spec: Optional[AskFileSpec]) -> int:
+    """Return the file count limit for an upload.
+
+    An AskFileMessage upload is capped at that message's own `max_files`.
+    A spontaneous upload is capped at
+    `features.spontaneous_file_upload.max_files` (`DEFAULT_MAX_FILES` by
+    default when the config leaves it unset). The cap applies per turn:
+    at most that many spontaneous uploads may be attached to one
+    message. A limit of 0 or less allows no files.
+    """
+    if spec is not None:
+        return spec.max_files
+
+    feature = get_session_config().features.spontaneous_file_upload
+    if feature is None or feature.max_files is None:
+        return DEFAULT_MAX_FILES
+    return feature.max_files
+
+
+def reserve_file_slot(
+    session: WebsocketSession,
+    spec: Optional[AskFileSpec],
+) -> None:
+    """Check the file count limit and reserve one slot for the upload.
+
+    The check and the increment run synchronously, with no await between
+    them, so concurrent uploads cannot both pass validation for the last
+    free slot: the event loop cannot switch tasks mid-reservation. The
+    caller must call `release_file_slot` if persistence then fails.
+
+    A spontaneous upload counts against `session.spontaneous_file_count`,
+    the uploads in the current turn (since the last user message), not
+    `len(session.files)`: files persisted for assistant-generated
+    elements share the `files` store but do not consume the user's upload
+    allowance. The spontaneous cap is turn-scoped, not session-wide: a
+    new turn resets the count (`WebsocketSession.start_new_turn`), so
+    each message may carry at most `max_files` spontaneous uploads. An
+    AskFileMessage upload counts against that ask's own `max_files`,
+    keyed by the ask's step id, so two asks sent inside the same
+    callback do not share a quota.
+
+    Args:
+        session (WebsocketSession): The session the file is uploaded to.
+        spec (AskFileSpec): The file spec to validate against if any.
+    Raises:
+        ValueError: If the file count limit is reached.
+    """
+    if spec is not None:
+        uploaded = session.spec_file_counts.get(spec.step_id, 0)
+    else:
+        uploaded = session.spontaneous_file_count
+
+    max_files = get_file_count_limit(spec)
+    if uploaded >= max_files:
+        raise ValueError(f"Maximum number of files ({max_files}) reached")
+
+    if spec is not None:
+        session.spec_file_counts[spec.step_id] = uploaded + 1
+    else:
+        session.spontaneous_file_count = uploaded + 1
+
+
+def release_file_slot(
+    session: WebsocketSession,
+    spec: Optional[AskFileSpec],
+) -> None:
+    """Give back a slot reserved by `reserve_file_slot`, e.g. when
+    persistence failed after the reservation."""
+    if spec is not None:
+        key = spec.step_id
+        session.spec_file_counts[key] = max(
+            session.spec_file_counts.get(key, 1) - 1, 0
+        )
+    else:
+        session.spontaneous_file_count = max(session.spontaneous_file_count - 1, 0)
 
 
 @router.get("/project/file/{file_id}")

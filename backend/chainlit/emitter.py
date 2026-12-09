@@ -389,6 +389,9 @@ class ChainlitEmitter(BaseChainlitEmitter):
         finally:
             if parent_id in self.session.files_spec:
                 del self.session.files_spec[parent_id]
+            # The ask is over: drop its per-ask upload count so a later
+            # ask, even one sharing this parent id, starts from zero.
+            self.session.spec_file_counts.pop(spec.step_id, None)
             await self.task_start()
 
     async def send_call_fn(

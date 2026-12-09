@@ -472,6 +472,11 @@ async def message(sid, payload: MessagePayload):
     """Handle a message sent by the User."""
     session = WebsocketSession.require(sid)
 
+    # A user message starts a new turn: the turn-scoped spontaneous
+    # upload count resets here, so files attached to the message just
+    # sent counted against the turn that ended (GHSA-f3f2-5682-4f8p).
+    session.start_new_turn()
+
     task = asyncio.create_task(process_message(session, payload))
     session.current_task = task
 

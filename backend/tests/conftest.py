@@ -42,6 +42,8 @@ def mock_session_factory(persisted_test_user: PersistedUser) -> Callable[..., Mo
         mock.has_first_interaction = kwargs.get("has_first_interaction", True)
         mock.files = kwargs.get("files", {})
         mock.files_spec = kwargs.get("files_spec", {})
+        mock.spec_file_counts = kwargs.get("spec_file_counts", {})
+        mock.spontaneous_file_count = kwargs.get("spontaneous_file_count", 0)
         # Like a session without chat profile overrides: the global config,
         # looked up per call so the `test_config` fixture's patch applies.
         mock.get_config = Mock(
