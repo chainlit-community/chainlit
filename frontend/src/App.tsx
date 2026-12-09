@@ -81,7 +81,12 @@ function App() {
       <Toaster richColors className="toast" position="top-right" />
 
       <ChatSettingsModal />
-      <RouterProvider router={router} />
+      {/* React Router 7 wraps navigations in startTransition by default. Keep
+          them synchronous so that clear() + navigate('/') (New chat, chat
+          profile switch) commit in one render: otherwise the thread page
+          renders once more and resumes the thread being left. See
+          https://github.com/chainlit-community/chainlit/issues/72 and #73. */}
+      <RouterProvider router={router} useTransitions={false} />
 
       <div
         className={cn(
