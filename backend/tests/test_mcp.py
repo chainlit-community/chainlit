@@ -404,6 +404,289 @@ class TestHttpMcpConnection:
             None,
             id="positive-explicit-default-https-port",
         ),
+        # Path-parameter traversal (CVE-2026-120492) — ';' and its
+        # percent-encoded forms let an origin that strips ';params' turn
+        # "..;" into "..", walking above the allowlisted subtree.
+        pytest.param(
+            "https://allowed.com/api/..;/admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-traversal-semicolon-dotdot",
+        ),
+        pytest.param(
+            "https://allowed.com/api/..%3b/admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-traversal-encoded-semicolon-dotdot-lower",
+        ),
+        pytest.param(
+            "https://allowed.com/api/..%3B/admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-traversal-encoded-semicolon-dotdot-upper",
+        ),
+        pytest.param(
+            "https://allowed.com/api/foo%3bbar/admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="semicolon-encoded-mid-segment",
+        ),
+        # urlparse's blind spot: it silently drops ';params' from the LAST
+        # path segment, so this must be checked with urlsplit instead.
+        pytest.param(
+            "https://allowed.com/api/foo;bar",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="semicolon-urlparse-last-segment-blind-spot",
+        ),
+        pytest.param(
+            "https://allowed.com/api/..%00/admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-traversal-encoded-nul-dotdot",
+        ),
+        pytest.param(
+            "https://allowed.com/api/..%09/admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-traversal-encoded-tab-dotdot",
+        ),
+        pytest.param(
+            "https://allowed.com/api/..%20/admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-traversal-encoded-space-dotdot",
+        ),
+        pytest.param(
+            "https://allowed.com/api/.../admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-traversal-all-dots-segment",
+        ),
+        pytest.param(
+            "https://allowed.com/api/%zz",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="malformed-percent-escape",
+        ),
+        pytest.param(
+            "https://allowed.com/api/a b",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="literal-space-rejected",
+        ),
+        pytest.param(
+            'https://allowed.com/api/a"b',
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="literal-double-quote-rejected",
+        ),
+        # Positive controls for the safe character set.
+        pytest.param(
+            "https://allowed.com/api/@owner/srv/mcp",
+            ["https://allowed.com/api"],
+            False,
+            None,
+            id="positive-at-sign-hosted-mcp-path",
+        ),
+        pytest.param(
+            "https://allowed.com/api/a-b_c~d.e",
+            ["https://allowed.com/api"],
+            False,
+            None,
+            id="positive-unreserved-characters",
+        ),
+        pytest.param(
+            "https://allowed.com/api/v1:tools",
+            ["https://allowed.com/api"],
+            False,
+            None,
+            id="positive-colon",
+        ),
+        pytest.param(
+            "https://allowed.com/api/%41bc",
+            ["https://allowed.com/api"],
+            False,
+            None,
+            id="positive-encoded-unreserved-character",
+        ),
+        pytest.param(
+            "https://allowed.com/api/x,y=z",
+            ["https://allowed.com/api"],
+            False,
+            None,
+            id="positive-comma-and-equals",
+        ),
+        # Backward compatibility: an origin-only grant (no path component)
+        # is not path-scoped, so the character rule above must not apply to
+        # it -- a URL that passed on `main` must keep passing.
+        pytest.param(
+            "https://allowed.com/api/team%20one/mcp",
+            ["https://allowed.com"],
+            False,
+            None,
+            id="origin-only-grant-ignores-character-rule",
+        ),
+        pytest.param(
+            "https://allowed.com/api/..%3b/x",
+            ["https://allowed.com"],
+            False,
+            None,
+            id="origin-only-grant-ignores-semicolon-rule",
+        ),
+        # The pre-existing, origin-wide checks in _has_ambiguous_path still
+        # run globally, regardless of grant type.
+        pytest.param(
+            "https://allowed.com/api/%2e%2e/x",
+            ["https://allowed.com"],
+            True,
+            "not in the allowed",
+            id="origin-only-grant-still-rejects-encoded-dotdot",
+        ),
+        pytest.param(
+            "https://allowed.com/api/../x",
+            ["https://allowed.com"],
+            True,
+            "not in the allowed",
+            id="origin-only-grant-still-rejects-dotdot",
+        ),
+        # Raw-path bypass (percent-encoding a character the decoded-path
+        # check would match, but a proxy routing on raw bytes would not):
+        # a path-scoped grant must match the raw path too.
+        pytest.param(
+            "https://allowed.com/%61pi/x",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-scoped-grant-rejects-encoded-prefix",
+        ),
+        # An allowlist entry whose own path carries ';params' is scoped to
+        # that exact byte string (urlsplit, unlike urlparse, keeps them), so
+        # it authorizes nothing a real request path could match.
+        pytest.param(
+            "https://allowed.com/service/x",
+            ["https://allowed.com/service;version=2"],
+            True,
+            "not in the allowed",
+            id="semicolon-in-allowlist-entry-does-not-widen-to-prefix",
+        ),
+        pytest.param(
+            "https://allowed.com/service",
+            ["https://allowed.com/service;version=2"],
+            True,
+            "not in the allowed",
+            id="semicolon-in-allowlist-entry-does-not-match-prefix-exactly",
+        ),
+        # Byte-for-byte compatibility: on `main`, the pre-loop check used
+        # urlparse's path, which drops ';params' from the URL's own last
+        # segment. An origin-only grant must still accept this exactly as it
+        # did before -- urlsplit's path (which keeps ';params') is only
+        # consulted once a path-scoped grant's prefix has matched.
+        pytest.param(
+            "https://allowed.com/mcp;version=1%2E0",
+            ["https://allowed.com"],
+            False,
+            None,
+            id="origin-only-grant-drops-semicolon-params-like-main",
+        ),
+        # A path-scoped grant, unlike an origin-only one, must still catch a
+        # '%2e' hidden behind a ';' in the URL's last segment.
+        pytest.param(
+            "https://allowed.com/api/mcp;version=1%2E0",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-scoped-grant-catches-semicolon-hidden-dotdot",
+        ),
+        # A mixed allowlist on the same host: the origin-only entry covers
+        # everything regardless of where it sits in the list, and regardless
+        # of what the path-scoped entry on its own would have rejected.
+        pytest.param(
+            "https://allowed.com/api/..;/admin",
+            ["https://allowed.com/api", "https://allowed.com"],
+            False,
+            None,
+            id="mixed-allowlist-origin-after-path-scoped-semicolon-dotdot",
+        ),
+        pytest.param(
+            "https://allowed.com/api/..;/admin",
+            ["https://allowed.com", "https://allowed.com/api"],
+            False,
+            None,
+            id="mixed-allowlist-origin-before-path-scoped-semicolon-dotdot",
+        ),
+        pytest.param(
+            "https://allowed.com/mcp;version=1%2E0",
+            ["https://allowed.com/api", "https://allowed.com"],
+            False,
+            None,
+            id="mixed-allowlist-origin-after-path-scoped-semicolon-params",
+        ),
+        pytest.param(
+            "https://allowed.com/mcp;version=1%2E0",
+            ["https://allowed.com", "https://allowed.com/api"],
+            False,
+            None,
+            id="mixed-allowlist-origin-before-path-scoped-semicolon-params",
+        ),
+        # A mixed allowlist across hosts: each entry only ever applies to its
+        # own host.
+        pytest.param(
+            "https://a.com/api/..;/x",
+            ["https://a.com/api", "https://b.com"],
+            True,
+            "not in the allowed",
+            id="mixed-allowlist-cross-host-path-scoped-rejected",
+        ),
+        pytest.param(
+            "https://b.com/x;y",
+            ["https://a.com/api", "https://b.com"],
+            False,
+            None,
+            id="mixed-allowlist-cross-host-origin-only-passes",
+        ),
+        # '+' mixed with dots in a path-scoped grant: some origins decode
+        # '+' as a space and then trim the segment, turning "..+" into "..".
+        pytest.param(
+            "https://allowed.com/api/..+/admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-scoped-grant-rejects-dot-plus-segment",
+        ),
+        pytest.param(
+            "https://allowed.com/api/+../admin",
+            ["https://allowed.com/api"],
+            True,
+            "not in the allowed",
+            id="path-scoped-grant-rejects-plus-dot-segment",
+        ),
+        pytest.param(
+            "https://allowed.com/api/a+b/mcp",
+            ["https://allowed.com/api"],
+            False,
+            None,
+            id="positive-plus-within-a-segment",
+        ),
+        pytest.param(
+            "https://allowed.com/api/+/mcp",
+            ["https://allowed.com/api"],
+            False,
+            None,
+            id="positive-plus-only-segment-no-dot",
+        ),
     ],
 )
 def test_validate_mcp_url(url, allowed_urls, should_raise, error_match):
@@ -2218,6 +2501,70 @@ class TestConnectMcpBindsDestination:
         )
         assert not await self._hook_verdict(
             factory, "https://allowed.example.com/admin"
+        )
+        assert not await self._hook_verdict(factory, "https://evil.example.com/mcp")
+        # Path-parameter traversal (CVE-2026-120492): an origin that strips
+        # ';params' would see "/mcp/admin" here -- "..;" pops "alice" --
+        # outside the granted subtree, so the bound factory must refuse it
+        # on the real request path, not just in the standalone
+        # validate_mcp_url tests above.
+        assert not await self._hook_verdict(
+            factory, "https://allowed.example.com/mcp/alice/..%3b/admin"
+        )
+        # Raw-path bypass: the decoded path ("/mcp/alice/x") is within the
+        # grant, but the raw, still-encoded path a byte-routing proxy sees
+        # ("/mcp/%61lice/x") is not -- the grant must match both.
+        assert not await self._hook_verdict(
+            factory, "https://allowed.example.com/mcp/%61lice/x"
+        )
+
+    @pytest.mark.asyncio
+    async def test_origin_only_grant_keeps_legacy_behavior_through_hook(
+        self,
+        test_client: TestClient,
+        test_config,
+        mcp_session_get_by_id_patched: Mock,
+        mock_get_current_user: Mock,
+        mock_mcp_transport,
+    ):
+        """An origin-only grant is not path-scoped, so the stricter character
+        rule added for CVE-2026-120492 must not apply to it: URLs that passed
+        on `main` -- including a literal space and a ';'-based path-parameter
+        shape -- must keep passing through the bound factory's request hook.
+        """
+        mock_get_current_user.return_value = None
+        test_config.features.mcp.enabled = True
+        test_config.features.mcp.user_servers.enabled = True
+        test_config.features.mcp.user_servers.allowed_urls = [
+            "https://allowed.example.com"
+        ]
+
+        response = test_client.post(
+            "/mcp",
+            json={
+                "sessionId": mcp_session_get_by_id_patched.id,
+                "name": "custom",
+                "url": "https://allowed.example.com/mcp",
+                "clientType": "sse",
+            },
+        )
+        assert response.status_code == 200
+
+        factory = mock_mcp_transport.captured["httpx_client_factory"]
+        assert factory is not None, "transport was not given a bound client factory"
+
+        assert await self._hook_verdict(
+            factory, "https://allowed.example.com/api/team%20one/mcp"
+        )
+        assert await self._hook_verdict(
+            factory, "https://allowed.example.com/api/..%3b/x"
+        )
+        # Byte-for-byte compatibility with `main`: urlparse drops ';params'
+        # from the URL's own last segment, so an origin-only grant must
+        # still accept this exactly as it did before this file started
+        # checking URL paths at all.
+        assert await self._hook_verdict(
+            factory, "https://allowed.example.com/mcp;version=1%2E0"
         )
         assert not await self._hook_verdict(factory, "https://evil.example.com/mcp")
 

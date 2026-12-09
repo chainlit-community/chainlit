@@ -1,5 +1,6 @@
+import string
 from typing import Callable, Dict, Literal, Optional, Union
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 import httpx
 from pydantic import BaseModel
@@ -126,6 +127,70 @@ def _has_ambiguous_path(raw_path: str) -> bool:
     return not decoded.isascii()
 
 
+# RFC 3986 unreserved characters, '/', the sub-delimiters other than ';', and
+# ':'/'@' (hosted MCP URLs are routinely shaped like "/@owner/server/mcp").
+# ';' is deliberately excluded: Tomcat- and Spring-style origins strip
+# ';params' from a path segment before routing, so "..;" arrives at the
+# filesystem/router layer as "..", turning an allowed path-scoped subtree
+# into a traversal (CVE-2026-120492). Everything else outside this set — raw
+# whitespace, control characters, '<>"[]{}|^`, and a malformed '%' escape
+# that unquote() leaves in place — is rejected by the same rule.
+_SAFE_PATH_CHARS = frozenset(
+    string.ascii_letters + string.digits + "-._~" + "/" + "!$&'()*+,=" + ":@"
+)
+
+
+def _has_unsafe_scoped_path(raw_path: str) -> bool:
+    """True if raw_path, once decoded, has a character outside the safe set
+    documented on ``_SAFE_PATH_CHARS``, or a segment that is nothing but dots
+    (optionally mixed with '+', which some origins decode as a space and then
+    trim, turning e.g. "..+" into "..").
+
+    Only applied once a URL has already matched a *path-scoped* allowlist
+    entry (one whose own path is more than "" or "/"): an origin-only grant
+    permits any path on its host regardless of characters, exactly as it did
+    before this function existed, so running this there would reject paths
+    that used to pass. Scoping it to path-restricted entries keeps that
+    backward compatible while still closing CVE-2026-120492 for the grants
+    narrow enough for it to matter: a path-scoped entry is meant to bound a
+    subtree, and ';' or an all-dots segment is how that bound gets walked
+    past at the destination.
+
+    Callers are expected to have already run ``_has_ambiguous_path`` on the
+    same raw path, so the decode below should not raise; the guard is
+    defensive rather than load-bearing.
+    """
+    if not raw_path.isascii():
+        return True
+    try:
+        decoded = unquote(raw_path, errors="strict")
+    except UnicodeDecodeError:
+        return True
+    if not decoded.isascii():
+        return True
+
+    # Positive character-set check: anything not explicitly allowed is
+    # rejected, rather than trying to enumerate everything dangerous.
+    if any(char not in _SAFE_PATH_CHARS for char in decoded):
+        return True
+
+    # A segment made of nothing but dots ("...", "....", ...) is just as
+    # useless in a real endpoint path as "." or ".." and some origins strip
+    # trailing dots, so treat it the same way. A segment of dots and '+'
+    # together (e.g. "..+", "+..") is treated the same way too: some origins
+    # decode '+' as a space in a path and then trim each segment, which
+    # turns "..+" back into "..". A segment made only of '+' (no dot) is
+    # left alone, since it has nothing to trim down to. Empty segments
+    # ("//") stay allowed, as they are today.
+    if any(
+        segment and "." in segment and not segment.strip(".+")
+        for segment in decoded.split("/")
+    ):
+        return True
+
+    return False
+
+
 def validate_mcp_url(url: str, allowed_urls: list[str]) -> None:
     """Validate that a user-provided MCP URL is in the allowlist.
 
@@ -153,6 +218,13 @@ def validate_mcp_url(url: str, allowed_urls: list[str]) -> None:
             "Only http and https URLs are supported."
         )
 
+    # This pre-loop check uses urlparse's path, exactly as on `main`:
+    # urlparse drops ';params' from the URL's last path segment, and an
+    # origin-only grant (no path component at all) has always accepted
+    # whatever came after, so a URL like "https://x/mcp;version=1%2E0" must
+    # keep passing it byte-for-byte. The stricter, urlsplit-based check
+    # below — which does see ';params' — only applies once a path-scoped
+    # grant's prefix has matched, where it matters.
     if _has_ambiguous_path(urlparse(url).path):
         raise ValueError(
             f"URL {url!r} is not in the allowed MCP URL list. Its path must not "
@@ -161,15 +233,66 @@ def validate_mcp_url(url: str, allowed_urls: list[str]) -> None:
             "characters."
         )
 
+    decoded_path = parsed.path or "/"
+    # urlsplit, unlike urlparse, keeps ';params' on the path's last segment —
+    # that is what httpx actually puts on the wire, and what let
+    # "/api/mcp;version=1%2E0" hide a "%2e" from the check above. Only used
+    # once a path-scoped grant is in play, below.
+    raw_path = urlsplit(url).path
+    # Set once a path-scoped entry matches on scheme/host/port and on path,
+    # but is then rejected by _has_unsafe_scoped_path — so the loop ends with
+    # no match, but not because nothing matched its path.
+    rejected_for_scoped_chars = False
+
     for allowed in allowed_urls:
-        allowed_parsed = urlparse(allowed)
+        # urlsplit, not urlparse, on the allowlist side too: urlparse drops
+        # ';params' from the entry's own last segment, which would silently
+        # widen e.g. "https://x/service;version=2" to all of "/service".
+        allowed_split = urlsplit(allowed)
         if (
-            parsed.scheme == allowed_parsed.scheme
-            and parsed.host == allowed_parsed.hostname
-            and _effective_port(parsed) == _effective_port(allowed_parsed)
-            and _path_matches(parsed.path or "/", allowed_parsed.path or "/")
+            parsed.scheme != allowed_split.scheme
+            or parsed.host != allowed_split.hostname
+            or _effective_port(parsed) != _effective_port(allowed_split)
         ):
-            return
+            continue
+
+        allowed_path = allowed_split.path
+
+        if not allowed_path.rstrip("/"):
+            # Origin-only grant (no path component): any sub-path on the
+            # host is permitted, exactly as before this check existed —
+            # the stricter character rule below does not apply to it.
+            if _path_matches(decoded_path, allowed_path or "/"):
+                return
+            continue
+
+        # Path-scoped grant: the decoded path must stay within the granted
+        # subtree, as before, AND the raw (still percent-encoded) path must
+        # too — a proxy that routes on raw bytes sees the wire's path, not
+        # the one httpx decodes to, so a prefix match on the decoded path
+        # alone is not enough.
+        if not _path_matches(decoded_path, allowed_path) or not _path_matches(
+            raw_path, allowed_path
+        ):
+            continue
+
+        # Re-run the ambiguous-path check here too, now against urlsplit's
+        # path: a path-scoped grant must not miss a '%2e' that was only
+        # hidden behind a ';' in the URL's last segment, which urlparse's
+        # path (checked above, for origin-only compatibility) would drop.
+        if _has_ambiguous_path(raw_path) or _has_unsafe_scoped_path(raw_path):
+            rejected_for_scoped_chars = True
+            continue
+
+        return
+
+    if rejected_for_scoped_chars:
+        raise ValueError(
+            f"URL {url!r} is not in the allowed MCP URL list. Its path is "
+            "within an allowed path-scoped entry but contains ';', an "
+            "all-dot segment, or a character other than letters, digits "
+            "and -._~!$&'()*+,=:@/."
+        )
 
     raise ValueError(
         f"URL {url!r} is not in the allowed MCP URL list. "
