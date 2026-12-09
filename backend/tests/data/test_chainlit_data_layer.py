@@ -934,6 +934,125 @@ class TestPoolResilience:
         assert "None" not in caplog.text
 
 
+class TestElementThreadScope:
+    """Element deletes and upserts must stay within the element's thread."""
+
+    STORED = {"id": "element-id", "objectKey": "alice/file.pdf", "threadId": "alice"}
+
+    def _data_layer(self, storage_client=None) -> ChainlitDataLayer:
+        data_layer = ChainlitDataLayer(
+            database_url="postgresql://test",
+            storage_client=storage_client,
+            show_logger=False,
+        )
+
+        async def execute_query(query, params=None):
+            params = params or {}
+            if query.lstrip().startswith("SELECT"):
+                # Emulate the database: honour a thread filter when one is given.
+                if "thread_id" in params and params["thread_id"] != "alice":
+                    return []
+                return [self.STORED]
+            return []
+
+        data_layer.execute_query = AsyncMock(side_effect=execute_query)  # type: ignore[method-assign]
+        return data_layer
+
+    @pytest.mark.asyncio
+    async def test_delete_element_keeps_storage_object_of_other_thread(
+        self, mock_chainlit_context
+    ):
+        storage_client = AsyncMock()
+        data_layer = self._data_layer(storage_client)
+
+        async with mock_chainlit_context:
+            await data_layer.delete_element("element-id", thread_id="bob")
+
+        storage_client.delete_file.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_delete_element_select_is_thread_scoped(self, mock_chainlit_context):
+        """The SELECT that looks up the storage object to delete must itself
+        be scoped to `thread_id`, with the placeholder parameters supplied
+        in the order the `$1`/`$2` positions expect. A data layer that only
+        scopes the final DELETE can still leak another thread's stored
+        file: it is looked up (and deleted) via this SELECT first.
+        """
+        storage_client = AsyncMock()
+        data_layer = self._data_layer(storage_client)
+
+        async with mock_chainlit_context:
+            await data_layer.delete_element("element-id", thread_id="bob")
+
+        select_call = next(
+            call
+            for call in data_layer.execute_query.call_args_list
+            if call.args[0].lstrip().startswith("SELECT")
+        )
+        query, params = select_call.args
+        assert '"threadId" = $2' in query
+        assert list(params.keys()) == ["id", "thread_id"]
+        assert params["thread_id"] == "bob"
+
+    @pytest.mark.asyncio
+    async def test_delete_element_delete_is_thread_scoped(self, mock_chainlit_context):
+        data_layer = self._data_layer(AsyncMock())
+
+        async with mock_chainlit_context:
+            await data_layer.delete_element("element-id", thread_id="bob")
+
+        delete_call = next(
+            call
+            for call in data_layer.execute_query.call_args_list
+            if call.args[0].lstrip().startswith("DELETE")
+        )
+        query, params = delete_call.args
+        assert '"threadId" = $2' in query
+        assert list(params.items()) == [("id", "element-id"), ("thread_id", "bob")]
+
+    @pytest.mark.asyncio
+    async def test_delete_element_in_its_own_thread(self, mock_chainlit_context):
+        storage_client = AsyncMock()
+        data_layer = self._data_layer(storage_client)
+
+        async with mock_chainlit_context:
+            await data_layer.delete_element("element-id", thread_id="alice")
+
+        storage_client.delete_file.assert_awaited_once_with(object_key="alice/file.pdf")
+
+    @pytest.mark.asyncio
+    async def test_delete_element_without_thread_id_is_unchanged(
+        self, mock_chainlit_context
+    ):
+        """Back-compat: no `thread_id` keeps the old, unscoped delete."""
+        storage_client = AsyncMock()
+        data_layer = self._data_layer(storage_client)
+
+        async with mock_chainlit_context:
+            await data_layer.delete_element("element-id")
+
+        storage_client.delete_file.assert_awaited_once_with(object_key="alice/file.pdf")
+
+    @pytest.mark.asyncio
+    async def test_create_element_upsert_is_thread_scoped(self, mock_chainlit_context):
+        from chainlit.element import CustomElement
+
+        data_layer = self._data_layer()
+
+        async with mock_chainlit_context:
+            element = CustomElement(
+                id="element-id", for_id="step-id", thread_id="bob", props={}
+            )
+            await data_layer.create_element(element)
+
+        upsert = next(
+            call.args[0]
+            for call in data_layer.execute_query.call_args_list
+            if 'INSERT INTO "Element"' in call.args[0]
+        )
+        assert 'WHERE "Element"."threadId" = EXCLUDED."threadId"' in upsert
+
+
 class TestCommandTimeoutFromEnv:
     def test_unset_gives_default(self, monkeypatch):
         monkeypatch.delenv("DATABASE_COMMAND_TIMEOUT", raising=False)
@@ -961,3 +1080,27 @@ class TestCommandTimeoutFromEnv:
         monkeypatch.setenv("DATABASE_COMMAND_TIMEOUT", raw)
         with pytest.raises(ValueError, match="DATABASE_COMMAND_TIMEOUT"):
             cdl.command_timeout_from_env()
+
+
+@pytest.mark.asyncio
+async def test_get_element_without_props():
+    """Rows with SQL NULL `props` load, as they do in the thread reader."""
+    data_layer = ChainlitDataLayer(database_url="postgresql://test", show_logger=False)
+    row = {
+        "id": "element-id",
+        "threadId": "thread-id",
+        "stepId": "step-id",
+        "metadata": "{}",
+        "name": "file.txt",
+        "display": "inline",
+        "size": None,
+        "language": None,
+        "page": None,
+        "props": None,
+    }
+    data_layer.execute_query = AsyncMock(return_value=[row])  # type: ignore[method-assign]
+
+    element = await data_layer.get_element("thread-id", "element-id")
+
+    assert element is not None
+    assert element["props"] == {}

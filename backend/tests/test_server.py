@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import logging
 import os
@@ -6,6 +7,7 @@ from pathlib import Path
 from typing import Callable
 from unittest.mock import AsyncMock, Mock, create_autospec, mock_open
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -434,6 +436,63 @@ def test_file_access_by_different_user(
 
     # Verify that the access attempt fails
     assert response.status_code == 401  # Unauthorized
+
+
+class TestGetThreadElementThreadScope:
+    """GET /project/thread/{thread_id}/element/{element_id} must only return
+    elements of that thread, even when the data layer ignores the thread."""
+
+    @pytest.fixture(autouse=True)
+    def as_user(self, persisted_test_user: PersistedUser):
+        app.dependency_overrides[get_current_user] = lambda: persisted_test_user
+        yield
+        del app.dependency_overrides[get_current_user]
+
+    @pytest.fixture
+    def data_layer(
+        self, persisted_test_user: PersistedUser, monkeypatch: pytest.MonkeyPatch
+    ) -> AsyncMock:
+        data_layer = AsyncMock()
+        data_layer.get_thread_author.return_value = persisted_test_user.identifier
+        monkeypatch.setattr("chainlit.server.get_data_layer", lambda: data_layer)
+        monkeypatch.setattr("chainlit.data.acl.get_data_layer", lambda: data_layer)
+        return data_layer
+
+    def test_element_of_other_thread_is_not_returned(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        data_layer.get_element.return_value = {
+            "id": "element-id",
+            "threadId": "other-thread",
+        }
+
+        response = test_client.get("/project/thread/own-thread/element/element-id")
+
+        assert response.status_code == 404
+
+    def test_element_of_own_thread_is_returned(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        element = {"id": "element-id", "threadId": "own-thread"}
+        data_layer.get_element.return_value = element
+
+        response = test_client.get("/project/thread/own-thread/element/element-id")
+
+        assert response.status_code == 200
+        assert response.json() == element
+
+    def test_element_without_thread_id_key_is_returned(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        """Back-compat: a data layer whose `ElementDict` omits `threadId`
+        (the TypedDict is `total=False`) must not be refused."""
+        element = {"id": "element-id"}
+        data_layer.get_element.return_value = element
+
+        response = test_client.get("/project/thread/own-thread/element/element-id")
+
+        assert response.status_code == 200
+        assert response.json() == element
 
 
 def test_upload_file_missing_file(
@@ -1718,3 +1777,378 @@ def test_oauth_azure_hf_callback_none_user_redirects(
     )
     assert response.status_code == 303
     assert "error=oauthSignin" in response.headers["location"]
+
+
+async def _request_and_drain_tasks(
+    monkeypatch: pytest.MonkeyPatch, method: str, payload: dict
+) -> httpx.Response:
+    """Send one ASGI request on *this* coroutine's own event loop, and await
+    any bare `asyncio.create_task` scheduled while handling it.
+
+    `update_thread_element` persists through a fire-and-forget
+    `asyncio.create_task(data_layer.create_element(...))` (see
+    `Element._create`), not an awaited call. A synchronous `TestClient`
+    request runs on a separate portal thread/loop that is torn down right
+    after the response is sent, so asserting against the data layer
+    immediately afterwards races that detached task -- it may not have run
+    yet, and the assertion would pass or fail by luck rather than by what
+    the code actually does. Running the request via `httpx.ASGITransport`
+    keeps everything on the current (test) event loop, so the created task
+    can be awaited explicitly before any assertion.
+    """
+    created_tasks: list[asyncio.Task] = []
+    real_create_task = asyncio.create_task
+
+    def tracking_create_task(coro, *args, **kwargs):
+        task = real_create_task(coro, *args, **kwargs)
+        created_tasks.append(task)
+        return task
+
+    monkeypatch.setattr("asyncio.create_task", tracking_create_task)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.request(method, "/project/element", json=payload)
+
+    if created_tasks:
+        await asyncio.gather(*created_tasks)
+
+    return response
+
+
+class TestElementEndpointsThreadAuthorization:
+    """PUT/DELETE /project/element must not act on another user's thread.
+
+    Bob's session is valid and his own; the element payload names a thread
+    that may or may not belong to him.
+    """
+
+    OWN_THREAD = "bob-thread"
+    OTHER_OWN_THREAD = "bob-older-thread"
+    FOREIGN_THREAD = "alice-thread"
+    SESSION_ID = "bob-session"
+    ALICE_ELEMENT_ID = "alice-elem-id"
+
+    @pytest.fixture
+    def bob(self) -> PersistedUser:
+        return PersistedUser(
+            id="bob_id",
+            createdAt=datetime.datetime.now().isoformat(),
+            identifier="bob",
+        )
+
+    @pytest.fixture(autouse=True)
+    def as_bob(self, bob: PersistedUser):
+        app.dependency_overrides[get_current_user] = lambda: bob
+        yield
+        del app.dependency_overrides[get_current_user]
+
+    @pytest.fixture(autouse=True)
+    def bob_session(
+        self,
+        bob: PersistedUser,
+        mock_session_factory: Callable[..., Mock],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> Mock:
+        session = mock_session_factory(
+            id=self.SESSION_ID, user=bob, thread_id=self.OWN_THREAD
+        )
+        session.persist_file = AsyncMock(return_value={"id": "chainlit-key"})
+        monkeypatch.setattr(
+            "chainlit.session.WebsocketSession.get_by_id",
+            lambda sid: session if sid == self.SESSION_ID else None,
+        )
+        return session
+
+    @pytest.fixture(autouse=True)
+    def data_layer(self, monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+        data_layer = AsyncMock()
+        owners = {
+            self.FOREIGN_THREAD: "alice",
+            self.OWN_THREAD: "bob",
+            self.OTHER_OWN_THREAD: "bob",
+        }
+        data_layer.get_thread_author.side_effect = lambda thread_id: owners.get(
+            thread_id
+        )
+        # Not stored in the requested thread, as a thread-scoped layer reports
+        # an element of another thread.
+        data_layer.get_element.return_value = None
+        for target in (
+            "chainlit.server.get_data_layer",
+            "chainlit.data.acl.get_data_layer",
+            "chainlit.element.get_data_layer",
+        ):
+            monkeypatch.setattr(target, lambda: data_layer)
+        return data_layer
+
+    def _payload(self, thread_id: str | None, element_id: str = "element-id") -> dict:
+        element: dict = {
+            "id": element_id,
+            "type": "custom",
+            "forId": "step-id",
+            "name": "custom",
+            "display": "inline",
+            "props": {"key": "value"},
+        }
+        if thread_id is not None:
+            element["threadId"] = thread_id
+        return {"sessionId": self.SESSION_ID, "element": element}
+
+    # -- A custom data layer that looks elements up by id alone ----------
+    # It reports the element in Alice's thread even when asked for Bob's, so
+    # the server refuses before an id-only delete or upsert could reach it.
+
+    @pytest.mark.parametrize("method", ["PUT", "DELETE"])
+    def test_refuses_element_a_data_layer_reports_in_another_thread(
+        self, method: str, test_client: TestClient, data_layer: AsyncMock
+    ):
+        data_layer.get_element.side_effect = lambda thread_id, element_id: {
+            "id": element_id,
+            "threadId": self.FOREIGN_THREAD,
+        }
+
+        response = test_client.request(
+            method,
+            "/project/element",
+            json=self._payload(self.OWN_THREAD, element_id=self.ALICE_ELEMENT_ID),
+        )
+
+        assert response.status_code == 404
+        data_layer.create_element.assert_not_called()
+        data_layer.delete_element.assert_not_called()
+
+    @pytest.mark.parametrize("method", ["PUT", "DELETE"])
+    async def test_failing_get_element_does_not_block_the_owner(
+        self,
+        method: str,
+        data_layer: AsyncMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """A custom layer whose `get_element` raises keeps working as before
+        the lookup was added; the thread check and scoping still apply."""
+        data_layer.get_element.side_effect = TypeError("broken get_element")
+
+        response = await _request_and_drain_tasks(
+            monkeypatch, method, self._payload(self.OWN_THREAD)
+        )
+
+        assert response.status_code == 200
+        if method == "DELETE":
+            data_layer.delete_element.assert_awaited_once_with(
+                "element-id", self.OWN_THREAD
+            )
+        else:
+            data_layer.create_element.assert_awaited_once()
+            (element,) = data_layer.create_element.await_args.args
+            assert element.thread_id == self.OWN_THREAD
+
+    @pytest.mark.parametrize("stored_thread", [OWN_THREAD, None])
+    def test_allows_element_a_data_layer_reports_in_the_same_thread(
+        self, stored_thread: str | None, test_client: TestClient, data_layer: AsyncMock
+    ):
+        """Including a stored element without `threadId` (back-compat)."""
+        data_layer.get_element.return_value = {
+            "id": "element-id",
+            "threadId": stored_thread,
+        }
+
+        response = test_client.request(
+            "DELETE", "/project/element", json=self._payload(self.OWN_THREAD)
+        )
+
+        assert response.status_code == 200
+        data_layer.delete_element.assert_awaited_once_with(
+            "element-id", self.OWN_THREAD
+        )
+
+    # -- Case 1: the reported exploit -----------------------------------
+    # A valid session of Bob's own, but the body names Alice's thread.
+
+    def test_delete_refuses_foreign_thread(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        response = test_client.request(
+            "DELETE", "/project/element", json=self._payload(self.FOREIGN_THREAD)
+        )
+
+        assert response.status_code == 401
+        data_layer.delete_element.assert_not_called()
+
+    def test_update_refuses_foreign_thread(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        response = test_client.put(
+            "/project/element", json=self._payload(self.FOREIGN_THREAD)
+        )
+
+        assert response.status_code == 401
+        data_layer.create_element.assert_not_called()
+
+    # -- Case 2: own-thread bypass ---------------------------------------
+    # The body names Bob's own session thread (or omits threadId
+    # entirely), but the element id is one of Alice's. The request must be
+    # allowed -- it is the data layer's job (see test_sql_alchemy.py /
+    # test_chainlit_data_layer.py) to refuse to move or delete a row that
+    # belongs to another thread -- but it must stay scoped to Bob's thread.
+
+    def test_delete_own_thread_scopes_to_session_thread(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        response = test_client.request(
+            "DELETE",
+            "/project/element",
+            json=self._payload(self.OWN_THREAD, element_id=self.ALICE_ELEMENT_ID),
+        )
+
+        assert response.status_code == 200
+        data_layer.delete_element.assert_awaited_once_with(
+            self.ALICE_ELEMENT_ID, self.OWN_THREAD
+        )
+
+    async def test_update_own_thread_scopes_to_session_thread(
+        self, monkeypatch: pytest.MonkeyPatch, data_layer: AsyncMock
+    ):
+        response = await _request_and_drain_tasks(
+            monkeypatch,
+            "PUT",
+            self._payload(self.OWN_THREAD, element_id=self.ALICE_ELEMENT_ID),
+        )
+
+        assert response.status_code == 200
+        data_layer.create_element.assert_called_once()
+        element = data_layer.create_element.call_args.args[0]
+        assert element.id == self.ALICE_ELEMENT_ID
+        assert element.thread_id == self.OWN_THREAD
+
+    def test_delete_missing_thread_id_defaults_to_session_thread(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        payload = self._payload(None, element_id=self.ALICE_ELEMENT_ID)
+
+        response = test_client.request("DELETE", "/project/element", json=payload)
+
+        assert response.status_code == 200
+        data_layer.delete_element.assert_awaited_once_with(
+            self.ALICE_ELEMENT_ID, self.OWN_THREAD
+        )
+
+    async def test_update_missing_thread_id_defaults_to_session_thread(
+        self, monkeypatch: pytest.MonkeyPatch, data_layer: AsyncMock
+    ):
+        payload = self._payload(None, element_id=self.ALICE_ELEMENT_ID)
+
+        response = await _request_and_drain_tasks(monkeypatch, "PUT", payload)
+
+        assert response.status_code == 200
+        data_layer.create_element.assert_called_once()
+        element = data_layer.create_element.call_args.args[0]
+        assert element.thread_id == self.OWN_THREAD
+
+    # -- Case 3: another thread the caller genuinely owns ----------------
+
+    def test_delete_in_another_thread_of_the_caller(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        """Elements of the caller's own earlier threads remain manageable."""
+        response = test_client.request(
+            "DELETE", "/project/element", json=self._payload(self.OTHER_OWN_THREAD)
+        )
+
+        assert response.status_code == 200
+        data_layer.delete_element.assert_awaited_once_with(
+            "element-id", self.OTHER_OWN_THREAD
+        )
+
+    async def test_update_in_another_thread_of_the_caller(
+        self, monkeypatch: pytest.MonkeyPatch, data_layer: AsyncMock
+    ):
+        response = await _request_and_drain_tasks(
+            monkeypatch, "PUT", self._payload(self.OTHER_OWN_THREAD)
+        )
+
+        assert response.status_code == 200
+        data_layer.create_element.assert_called_once()
+        element = data_layer.create_element.call_args.args[0]
+        assert element.thread_id == self.OTHER_OWN_THREAD
+
+    # -- Case 5: the session's own thread may not be persisted yet -------
+
+    def test_authorization_lookup_skipped_for_own_thread(
+        self, test_client: TestClient, data_layer: AsyncMock
+    ):
+        """A session's own thread can be brand new and not yet have a row
+        in the data layer (e.g. before the first message is sent). Acting
+        on it must not go through a `get_thread_author` lookup, which would
+        otherwise see a thread that doesn't exist yet and 404."""
+        data_layer.get_thread_author.side_effect = None
+        data_layer.get_thread_author.return_value = None
+
+        response = test_client.request(
+            "DELETE", "/project/element", json=self._payload(self.OWN_THREAD)
+        )
+
+        assert response.status_code == 200
+        data_layer.get_thread_author.assert_not_called()
+
+
+class TestElementEndpointsNoLoginBackCompat:
+    """Back-compat (case 4): an app running with no login has no
+    `current_user` to compare threads against, and often no data layer
+    either -- neither mismatch must raise.
+    """
+
+    SESSION_ID = "anon-session"
+
+    @pytest.fixture(autouse=True)
+    def as_anonymous(self):
+        app.dependency_overrides[get_current_user] = lambda: None
+        yield
+        del app.dependency_overrides[get_current_user]
+
+    @pytest.fixture(autouse=True)
+    def anon_session(
+        self,
+        mock_session_factory: Callable[..., Mock],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> Mock:
+        session = mock_session_factory(
+            id=self.SESSION_ID, user=None, thread_id="anon-thread"
+        )
+        session.persist_file = AsyncMock(return_value={"id": "chainlit-key"})
+        monkeypatch.setattr(
+            "chainlit.session.WebsocketSession.get_by_id",
+            lambda sid: session if sid == self.SESSION_ID else None,
+        )
+        monkeypatch.setattr("chainlit.server.get_data_layer", lambda: None)
+        monkeypatch.setattr("chainlit.data.acl.get_data_layer", lambda: None)
+        monkeypatch.setattr("chainlit.element.get_data_layer", lambda: None)
+        return session
+
+    def _payload(self, thread_id: str) -> dict:
+        return {
+            "sessionId": self.SESSION_ID,
+            "element": {
+                "id": "element-id",
+                "type": "custom",
+                "threadId": thread_id,
+                "forId": "step-id",
+                "name": "custom",
+                "display": "inline",
+                "props": {},
+            },
+        }
+
+    def test_delete_mismatched_thread_does_not_raise(self, test_client: TestClient):
+        response = test_client.request(
+            "DELETE", "/project/element", json=self._payload("someone-elses-thread")
+        )
+
+        assert response.status_code == 200
+
+    def test_update_mismatched_thread_does_not_raise(self, test_client: TestClient):
+        response = test_client.put(
+            "/project/element", json=self._payload("someone-elses-thread")
+        )
+
+        assert response.status_code == 200

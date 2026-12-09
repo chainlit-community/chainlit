@@ -1101,6 +1101,12 @@ async def get_thread_element(
     await is_thread_author(current_user.identifier, thread_id)
 
     res = await data_layer.get_element(thread_id, element_id)
+
+    # The caller is only authorized for `thread_id`; don't rely on every data
+    # layer to scope the lookup to it.
+    if _in_other_thread(res, thread_id):
+        raise HTTPException(status_code=404, detail="Element not found")
+
     return JSONResponse(content=res)
 
 
@@ -1132,6 +1138,10 @@ async def update_thread_element(
                 status_code=401,
                 detail="You are not authorized to update elements for this session",
             )
+
+    element.thread_id = await _authorize_element_thread(
+        element_dict, context.session.thread_id, current_user
+    )
 
     await element.update()
 
@@ -1167,9 +1177,59 @@ async def delete_thread_element(
                 detail="You are not authorized to remove elements for this session",
             )
 
+    element.thread_id = await _authorize_element_thread(
+        element_dict, context.session.thread_id, current_user
+    )
+
     await element.remove()
 
     return {"success": True}
+
+
+async def _authorize_element_thread(
+    element_dict: "ElementDict",
+    session_thread_id: str,
+    current_user: GenericUser,
+) -> str:
+    """Return the thread the element belongs to, once the caller may act on it.
+
+    The thread id comes from the client. The session's own thread is already
+    covered by the session owner check: on connect, a session can't take over
+    an existing thread of another user, and new thread ids are random. Any
+    other thread must be authored by the caller.
+
+    The element id comes from the client too, so the data layer must scope
+    the operation to the returned thread. As a further check, an element that
+    `get_element` reports in another thread is refused: this covers a custom
+    data layer that looks elements up by id alone, but not one that only
+    deletes or updates by id alone.
+    """
+    thread_id = element_dict.get("threadId") or session_thread_id
+    data_layer = get_data_layer()
+
+    if not (current_user and data_layer):
+        return thread_id
+
+    if thread_id != session_thread_id:
+        await is_thread_author(current_user.identifier, thread_id)
+
+    try:
+        stored = await data_layer.get_element(thread_id, element_dict["id"])
+    except Exception:
+        # Don't break a custom data layer whose `get_element` fails; the
+        # thread check above and the data layer's scoping still apply.
+        logger.exception("get_element failed while authorizing an element")
+        stored = None
+    if _in_other_thread(stored, thread_id):
+        raise HTTPException(status_code=404, detail="Element not found")
+
+    return thread_id
+
+
+def _in_other_thread(element: Optional["ElementDict"], thread_id: str) -> bool:
+    """Whether a data layer returned an element of another thread than the one
+    asked for. An element without `threadId` is taken as in that thread."""
+    return element is not None and element.get("threadId") not in (None, thread_id)
 
 
 def _sanitize_custom_element(element_dict: "ElementDict") -> "CustomElement":

@@ -554,6 +554,10 @@ class SQLAlchemyDataLayer(BaseDataLayer):
         )
         if isinstance(element, list) and element:
             element_dict: Dict[str, Any] = element[0]
+            # JSON text or bytes, or already decoded (PostgreSQL JSONB), or NULL.
+            props = element_dict.get("props") or {}
+            if isinstance(props, (str, bytes, bytearray)):
+                props = json.loads(props)
             return ElementDict(
                 id=element_dict["id"],
                 threadId=element_dict.get("threadId"),
@@ -562,7 +566,7 @@ class SQLAlchemyDataLayer(BaseDataLayer):
                 url=element_dict.get("url"),
                 objectKey=element_dict.get("objectKey"),
                 name=element_dict["name"],
-                props=json.loads(element_dict.get("props", "{}")),
+                props=props,
                 display=element_dict["display"],
                 size=element_dict.get("size"),
                 language=element_dict.get("language"),
@@ -586,6 +590,21 @@ class SQLAlchemyDataLayer(BaseDataLayer):
             )
             return
         if not element.for_id:
+            return
+
+        # Never overwrite or move an element of another thread, including its
+        # stored file: check before the upload, which overwrites.
+        existing = await self.execute_sql(
+            query="""SELECT "threadId" FROM elements WHERE id = :id""",
+            parameters={"id": element.id},
+        )
+        if not isinstance(existing, list):
+            return  # execute_sql logged the error
+        if existing and existing[0]["threadId"] != element.thread_id:
+            logger.warning(
+                f"SQLAlchemy: create_element refused, element {element.id} "
+                "belongs to another thread"
+            )
             return
 
         content: Optional[Union[bytes, str]] = None
@@ -647,7 +666,8 @@ class SQLAlchemyDataLayer(BaseDataLayer):
             for column in element_dict_cleaned.keys()
             if column != "id"
         )
-        query = f"INSERT INTO elements ({columns}) VALUES ({placeholders}) ON CONFLICT (id) DO UPDATE SET {updates};"
+        # Backstop for a concurrent create of the same id in another thread.
+        query = f'INSERT INTO elements ({columns}) VALUES ({placeholders}) ON CONFLICT (id) DO UPDATE SET {updates} WHERE elements."threadId" = EXCLUDED."threadId";'
         await self.execute_sql(query=query, parameters=element_dict_cleaned)
 
     @queue_until_user_message()
@@ -656,7 +676,11 @@ class SQLAlchemyDataLayer(BaseDataLayer):
             logger.info(f"SQLAlchemy: delete_element, element_id={element_id}")
 
         query = """SELECT * FROM elements WHERE "id" = :id"""
-        elements = await self.execute_sql(query, {"id": element_id})
+        parameters: Dict[str, Any] = {"id": element_id}
+        if thread_id:
+            query += """ AND "threadId" = :thread_id"""
+            parameters["thread_id"] = thread_id
+        elements = await self.execute_sql(query, parameters)
 
         if (
             self.storage_provider is not None
@@ -667,7 +691,8 @@ class SQLAlchemyDataLayer(BaseDataLayer):
             await self.storage_provider.delete_file(object_key=elements[0]["objectKey"])
 
         query = """DELETE FROM elements WHERE "id" = :id"""
-        parameters = {"id": element_id}
+        if thread_id:
+            query += """ AND "threadId" = :thread_id"""
 
         await self.execute_sql(query=query, parameters=parameters)
 

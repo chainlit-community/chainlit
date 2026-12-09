@@ -353,7 +353,9 @@ class ChainlitDataLayer(BaseDataLayer):
                     "File will not be uploaded."
                 )
 
-        # Always persist element metadata to database
+        # Always persist element metadata to database. The upsert never updates
+        # an element of another thread; the upload above needs no such check,
+        # as its path is per thread.
         query = """
         INSERT INTO "Element" (
             id, "threadId", "stepId", metadata, mime, name, "objectKey", url,
@@ -363,6 +365,7 @@ class ChainlitDataLayer(BaseDataLayer):
         )
         ON CONFLICT (id) DO UPDATE SET
             props = EXCLUDED.props
+        WHERE "Element"."threadId" = EXCLUDED."threadId"
         """
         params = {
             "id": element.id,
@@ -423,7 +426,7 @@ class ChainlitDataLayer(BaseDataLayer):
             page=row["page"],
             autoPlay=row.get("autoPlay"),
             playerConfig=row.get("playerConfig"),
-            props=json.loads(row.get("props", "{}")),
+            props=json.loads(row.get("props") or "{}"),
         )
 
     @queue_until_user_message()
@@ -432,7 +435,11 @@ class ChainlitDataLayer(BaseDataLayer):
         SELECT * FROM "Element"
         WHERE id = $1
         """
-        elements = await self.execute_query(query, {"id": element_id})
+        params = {"id": element_id}
+        if thread_id:
+            query += ' AND "threadId" = $2'
+            params["thread_id"] = thread_id
+        elements = await self.execute_query(query, params)
 
         if self.storage_client is not None and len(elements) > 0:
             if elements[0]["objectKey"]:
@@ -443,11 +450,9 @@ class ChainlitDataLayer(BaseDataLayer):
         DELETE FROM "Element"
         WHERE id = $1
         """
-        params = {"id": element_id}
 
         if thread_id:
             query += ' AND "threadId" = $2'
-            params["thread_id"] = thread_id
 
         await self.execute_query(query, params)
 

@@ -45,6 +45,12 @@ class BaseDataLayer(ABC):
     @queue_until_user_message()
     @abstractmethod
     async def create_element(self, element: "Element"):
+        """Persist `element`, or update it if it is already stored.
+
+        Must not overwrite or move an element stored in another thread than
+        `element.thread_id`: the element endpoints rely on this to keep users
+        from modifying elements of threads they don't own.
+        """
         pass
 
     @abstractmethod
@@ -56,6 +62,12 @@ class BaseDataLayer(ABC):
     @queue_until_user_message()
     @abstractmethod
     async def delete_element(self, element_id: str, thread_id: Optional[str] = None):
+        """Delete an element and its stored file.
+
+        When `thread_id` is given, only delete the element if it belongs to
+        that thread: the element endpoints pass the thread the caller was
+        authorized for.
+        """
         pass
 
     @queue_until_user_message()

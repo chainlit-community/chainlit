@@ -151,6 +151,143 @@ async def test_create_and_get_element(
     # The 'content' field is not part of the ElementDict, so we remove this assertion
 
 
+async def _element_ids(data_layer: SQLAlchemyDataLayer) -> list[str]:
+    async with data_layer.engine.connect() as conn:
+        rows = (await conn.execute(text("SELECT id FROM elements"))).all()
+    return [str(row[0]) for row in rows]
+
+
+def _text_element(thread_id: str, element_id: str | None = None) -> Text:
+    return Text(
+        id=element_id or str(uuid.uuid4()),
+        name="test.txt",
+        mime="text/plain",
+        content="test content",
+        for_id="test_step_id",
+        thread_id=thread_id,
+    )
+
+
+async def test_delete_element_ignores_element_of_other_thread(
+    mock_chainlit_context,
+    data_layer: SQLAlchemyDataLayer,
+    mock_storage_client: BaseStorageClient,
+):
+    """A delete scoped to a thread the element doesn't belong to must leave
+    the row and the storage object alone."""
+    element = _text_element(thread_id=str(uuid.uuid4()))
+
+    async with mock_chainlit_context:
+        await data_layer.create_element(element)
+        await data_layer.delete_element(element.id, thread_id=str(uuid.uuid4()))
+
+    assert element.id in await _element_ids(data_layer)
+    mock_storage_client.delete_file.assert_not_called()  # type: ignore[attr-defined]
+
+
+async def test_delete_element_in_its_own_thread(
+    mock_chainlit_context,
+    data_layer: SQLAlchemyDataLayer,
+    mock_storage_client: BaseStorageClient,
+):
+    element = _text_element(thread_id=str(uuid.uuid4()))
+
+    async with mock_chainlit_context:
+        await data_layer.create_element(element)
+        await data_layer.delete_element(element.id, thread_id=element.thread_id)
+
+    assert element.id not in await _element_ids(data_layer)
+    mock_storage_client.delete_file.assert_awaited_once()  # type: ignore[attr-defined]
+
+
+async def test_delete_element_without_thread_id_is_unchanged(
+    mock_chainlit_context,
+    data_layer: SQLAlchemyDataLayer,
+    mock_storage_client: BaseStorageClient,
+):
+    """Back-compat: a caller that doesn't pass `thread_id` keeps the old,
+    unscoped delete."""
+    element = _text_element(thread_id=str(uuid.uuid4()))
+
+    async with mock_chainlit_context:
+        await data_layer.create_element(element)
+        await data_layer.delete_element(element.id)
+
+    assert element.id not in await _element_ids(data_layer)
+    mock_storage_client.delete_file.assert_awaited_once()  # type: ignore[attr-defined]
+
+
+async def test_create_element_does_not_overwrite_element_of_other_thread(
+    mock_chainlit_context,
+    data_layer: SQLAlchemyDataLayer,
+    mock_storage_client: BaseStorageClient,
+):
+    """Creating an element whose id already belongs to another thread's row
+    must neither move nor overwrite that row, nor upload over its stored
+    file -- even when both threads have no associated user and therefore
+    resolve to the same "unknown" storage key prefix.
+    """
+    original = _text_element(thread_id=str(uuid.uuid4()))
+    intruder = _text_element(thread_id=str(uuid.uuid4()), element_id=original.id)
+    intruder.name = "intruder.txt"
+
+    async with mock_chainlit_context:
+        await data_layer.create_element(original)
+        await data_layer.create_element(intruder)
+
+    stored = await data_layer.get_element(original.thread_id, original.id)
+    assert stored is not None
+    assert stored["name"] == "test.txt"
+    upload_file = cast(AsyncMock, mock_storage_client.upload_file)
+    assert upload_file.await_count == 1
+
+
+async def test_create_element_upsert_keeps_row_of_other_thread(
+    mock_chainlit_context,
+    data_layer: SQLAlchemyDataLayer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Backstop: if the row of another thread appears after the check made
+    before the upload (a concurrent create), the upsert still leaves it."""
+    original = _text_element(thread_id=str(uuid.uuid4()))
+    intruder = _text_element(thread_id=str(uuid.uuid4()), element_id=original.id)
+    intruder.name = "intruder.txt"
+
+    async with mock_chainlit_context:
+        await data_layer.create_element(original)
+
+        execute_sql = data_layer.execute_sql
+
+        async def stale_check(query: str, parameters: dict):
+            if query.startswith('SELECT "threadId" FROM elements'):
+                return []  # as if the row didn't exist yet
+            return await execute_sql(query, parameters)
+
+        monkeypatch.setattr(data_layer, "execute_sql", stale_check)
+        await data_layer.create_element(intruder)
+        monkeypatch.setattr(data_layer, "execute_sql", execute_sql)
+
+    stored = await data_layer.get_element(original.thread_id, original.id)
+    assert stored is not None
+    assert stored["name"] == "test.txt"
+
+
+async def test_create_element_updates_element_of_same_thread(
+    mock_chainlit_context, data_layer: SQLAlchemyDataLayer
+):
+    original = _text_element(thread_id=str(uuid.uuid4()))
+    updated = _text_element(thread_id=original.thread_id, element_id=original.id)
+    updated.name = "updated.txt"
+
+    async with mock_chainlit_context:
+        await data_layer.create_element(original)
+        await data_layer.create_element(updated)
+
+    stored = await data_layer.get_element(original.thread_id, original.id)
+    assert stored is not None
+    assert stored["name"] == "updated.txt"
+
+
 @pytest.mark.parametrize(
     ("claimed", "name", "mime", "disposition"),
     [
@@ -498,3 +635,34 @@ async def test_update_thread_name_update_preserves_metadata(
     assert isinstance(result, list)
     assert result
     assert result[0]["name"] == "New Name"
+
+
+@pytest.mark.parametrize(
+    ("stored_props", "expected"),
+    [
+        ('{"key": "value"}', {"key": "value"}),  # JSON text (SQLite)
+        (b'{"key": "value"}', {"key": "value"}),  # JSON stored as a BLOB
+        ({"key": "value"}, {"key": "value"}),  # decoded JSONB (PostgreSQL)
+        (None, {}),  # elements that aren't custom
+    ],
+)
+async def test_get_element_reads_props_as_stored(
+    data_layer: SQLAlchemyDataLayer,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_props,
+    expected,
+):
+    row = {
+        "id": "element-id",
+        "threadId": "thread-id",
+        "type": "custom",
+        "name": "custom",
+        "display": "inline",
+        "props": stored_props,
+    }
+    monkeypatch.setattr(data_layer, "execute_sql", AsyncMock(return_value=[row]))
+
+    element = await data_layer.get_element("thread-id", "element-id")
+
+    assert element is not None
+    assert element["props"] == expected
