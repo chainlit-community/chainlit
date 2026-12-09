@@ -15,14 +15,15 @@ The guide is part of the release:
 Use these sections, in this order. Write "None." under a heading that has nothing, rather than leaving it out.
 
 1. **Title**: `# Upgrading to <version>`, followed by one line saying which version the guide upgrades from.
-2. **Who should upgrade, and why**: who is affected and what they gain, security fixes first.
-3. **Before you upgrade**: what must be true before installing, such as supported Python versions and changes to how the package is installed, with the exact commands.
-4. **Breaking changes**: one subsection per change, each with the same three parts:
+2. **TL;DR**: a handful of bullets for readers who stop here: whether to upgrade (security fixes first), the breaking changes as one-line checks ("uses X? then Y"), each linked to its subsection, and the upgrade command. It summarizes the sections below and adds nothing new.
+3. **Who should upgrade, and why**: who is affected and what they gain, security fixes first.
+4. **Before you upgrade**: what must be true before installing, such as supported Python versions and changes to how the package is installed, with the exact commands.
+5. **Breaking changes**: one subsection per change, each with the same three parts:
    - **What changed**: the exact names (modules, classes, settings, environment variables).
    - **Who is affected**: how readers can tell whether this applies to them.
    - **What to do**: the migration steps, as commands or code where possible.
-5. **Other notable changes**: changes that need no action but that people may notice. Keep it short and link to the changelog for the rest.
-6. **Verify the install**: commands that show the upgrade worked.
+6. **Other notable changes**: changes that need no action but that people may notice. Keep it short and link to the changelog for the rest.
+7. **Verify the install**: commands that show the upgrade worked.
 
 Removed features and package renames are breaking changes: give them their own subsection, even when the changelog lists them under another heading.
 
