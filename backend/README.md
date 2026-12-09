@@ -99,6 +99,16 @@ pip install git+https://github.com/chainlit-community/chainlit.git#subdirectory=
 
 (Requires Node and pnpm installed on the system.)
 
+### Versioning
+
+`chainlit-community` follows [semantic versioning](https://semver.org/), so minor and patch releases are meant to be safe to install without planning:
+
+- **Patch** (3.1.x): bug fixes and security fixes that need no action.
+- **Minor** (3.x.0): new features and deprecations. Deprecated behaviour keeps working, with a warning, until the next major.
+- **Major**: breaking changes to the public API, collected into rare, planned releases with an upgrade guide.
+
+One exception: a security fix may break unsafe behaviour in a minor or patch release, for example by rejecting input that should never have been accepted. The changelog marks every change you may have to act on with **Breaking:**, in every release, and says what to do. To keep getting fixes, allow minor updates, e.g. `chainlit-community>=3.1,<4`. Test and dev extras (`tests`, `mypy`) and `@chainlit/react-client`, which has its own version number, are not covered. The full policy is in [RELENG.md](https://github.com/chainlit-community/chainlit/blob/main/RELENG.md#versioning-policy).
+
 ## 🚀 Quickstart
 
 ### 🐍 Pure Python

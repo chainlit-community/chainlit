@@ -33,11 +33,56 @@ A TestPyPI run stops after step 4: no tag, no release.
 
 ### Versions
 
-- We use semantic versioning (major.minor.patch): major for breaking changes, patch for bug fixes only. If unsure, discuss with the other maintainers.
+- We use semantic versioning (major.minor.patch), as described in the [versioning policy](#versioning-policy) below. If unsure, discuss with the other maintainers.
 - `version` in `backend/chainlit/version.py` on `main` always holds the next **final** version, e.g. `3.0.0`. It never holds a pre-release.
 - The version you type must be that version, or an alpha, beta or release candidate of it in PEP 440 form: `3.0.0a0`, `3.0.0b1`, `3.0.0rc1` (not `3.0.0-rc1`). `.dev` versions are refused; those are preview builds.
 - For `index=pypi`, it must not already be tagged, and it must be higher than every official version of that release published before it (`3.0.0rc2` after `3.0.0rc1`, never the other way round). A TestPyPI rehearsal is not bound by the tags.
 - `index=pypi` is only allowed from `main`. A TestPyPI rehearsal may run from any branch. Publishing from `release/**` backport branches is not supported yet.
+
+### Versioning policy
+
+`chainlit-community` follows semantic versioning for the public API defined below. This fork exists to get fixes, security fixes above all, to users, so every minor and patch release should be safe to take without planning. Major releases are rare and planned.
+
+#### Public API
+
+The version number makes promises about:
+
+- the Python API: what `chainlit` exports (`import chainlit as cl`) and the documented modules, not names that start with `_`;
+- the settings in `config.toml` and the environment variables Chainlit reads;
+- the HTTP and Socket.IO endpoints that the web app, the copilot and `@chainlit/react-client` use;
+- the extension points: callbacks and decorators, `BaseDataLayer`, the storage clients;
+- the `chainlit` command;
+- the supported Python versions, and the runtime dependencies (`dependencies` and the `custom-data` extra in `backend/pyproject.toml`).
+
+#### Not covered
+
+- the `tests` and `mypy` extras and the `dev` dependency group, which exist to develop Chainlit;
+- internal modules and names that start with `_`;
+- `@chainlit/react-client`, which has its own version number. While it is 0.x, a minor version may contain breaking changes.
+
+#### Which number goes up
+
+| Release   | When                                                                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Major** | A breaking change to the public API: a removal or rename, a changed default that users must act on, a dropped Python version. Planned, with an upgrade guide. |
+| **Minor** | New features and deprecations, and [security fixes that break something](#security-exception).                                                                |
+| **Patch** | Bug fixes and security fixes that need no action.                                                                                                             |
+
+#### Security exception
+
+A fix for a vulnerability may break behaviour that was unsafe in a minor or, if urgent, a patch release. Examples are rejecting input or configuration that should never have been accepted, or raising a dependency's minimum version to one without the vulnerability. Waiting for a major would leave users exposed. This is the only exception.
+
+#### Deprecate first, remove in a major
+
+Any other breaking change starts in a minor release. The new behaviour is added, and the old one keeps working with a warning. Where a default changes, a setting lets users opt in early or keep the old default. The next major removes the old behaviour. Collect removals so that they ship together in one planned major, with one upgrade guide, rather than in a series of small majors.
+
+#### "Breaking" means "read this", not "major"
+
+In `CHANGELOG.md`, every change that a user may have to act on is marked `**Breaking:**` and says what to do, in every release, including security fixes in minor and patch releases. The upgrade guide covers each one.
+
+#### 3.1.0
+
+3.1.0 was the first release under this policy. Its breaking changes are security fixes or outside the public API (the `tests` and `mypy` extras, `@chainlit/react-client`), with one exception made before the policy was written down: the 60-second query timeout of `ChainlitDataLayer` (`DATABASE_COMMAND_TIMEOUT` turns it off). Under this policy it would have shipped as an opt-in setting first.
 
 ### Release notes
 

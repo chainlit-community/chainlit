@@ -6,6 +6,12 @@ This file provides guidance to AI agents when working with code in this reposito
 
 All changes **MUST** be backward-compatible. If a refactor or breaking change is unavoidable, notify the user and stop — do not proceed without explicit approval. When approved, prefer adding a compatibility layer over keeping legacy code in place.
 
+Versioning follows the [versioning policy in RELENG.md](RELENG.md#versioning-policy): semver over a defined public API (Python API, `config.toml`, environment variables, endpoints, `BaseDataLayer` and storage clients, CLI, supported Python versions and runtime dependencies). In practice:
+
+- A breaking change to the public API ships first as a deprecation: the old behaviour keeps working with a warning, plus an opt-in or opt-out setting where a default changes. The old behaviour is only removed in a planned major.
+- The only exception is a security fix that breaks unsafe behaviour. It may ship in a minor or patch release.
+- Mark every change a user may have to act on `**Breaking:**` in the changelog, with what to do, whatever the version bump. When unsure whether a change needs a major, ask the user.
+
 ## MCP-First Approach (CRITICAL)
 
 When available, **ALWAYS** prefer MCP servers over manual alternatives. Use **Context7** for docs/API references, **Serena** for code navigation/refactoring/memory, and **GitHub MCP** for issues/PRs/actions/commits/releases/code search. Fall back to CLI tools, direct file reads, or web searches **ONLY IF** the corresponding MCP is unavailable or cannot fulfill the request.
