@@ -119,4 +119,50 @@ describe('raw Markdown HTML style sanitizer', () => {
     expect(style).not.toContain('attacker.invalid');
     expect(style).toContain('color: red');
   });
+
+  // Built via char codes so this file needs no literal tag brackets in strings.
+  const tag = (inner: string) =>
+    `${String.fromCharCode(60)}${inner}${String.fromCharCode(62)}`;
+  const anchor = (href: string, text: string) =>
+    tag(`a href="${href}"`) + text + tag('/a');
+
+  it('removes data: HTML and SVG hrefs, not only data:text/html', () => {
+    const { container } = renderRaw(
+      anchor(
+        'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==',
+        'html'
+      ) + anchor('data:image/svg+xml,%3Csvg%3E', 'svg')
+    );
+
+    const anchors = container.querySelectorAll('a');
+    expect(anchors.length).toBe(2);
+    anchors.forEach((a) => {
+      expect(a.getAttribute('href')).toBeNull();
+    });
+    expect(container.textContent).toContain('html');
+    expect(container.textContent).toContain('svg');
+  });
+
+  it('keeps ordinary links', () => {
+    const { container } = renderRaw(
+      anchor('https://example.com/page', 'link') +
+        anchor('mailto:user@example.com', 'mail') +
+        anchor('/project/file/abc', 'relative')
+    );
+
+    const anchors = container.querySelectorAll('a');
+    expect(anchors[0]?.getAttribute('href')).toBe('https://example.com/page');
+    expect(anchors[1]?.getAttribute('href')).toBe('mailto:user@example.com');
+    expect(anchors[2]?.getAttribute('href')).toBe('/project/file/abc');
+  });
+
+  it('removes non-allowlisted schemes', () => {
+    const { container } = renderRaw(
+      anchor('vbscript:msgbox(1)', 'v') + anchor('file:///etc/passwd', 'f')
+    );
+
+    container.querySelectorAll('a').forEach((a) => {
+      expect(a.getAttribute('href')).toBeNull();
+    });
+  });
 });

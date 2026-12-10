@@ -43,17 +43,27 @@ const URL_ATTRIBUTES: Record<string, true> = {
   xlinkhref: true
 };
 
+const ALLOWED_URL_SCHEMES = {
+  blob: true,
+  http: true,
+  https: true,
+  mailto: true,
+  tel: true
+} as const;
+
 function isExecutableUrl(value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const normalized = value
     .trim()
     .toLowerCase()
     .replace(/[\p{Cc}\s]+/gu, '');
-  return (
-    normalized.startsWith('javascript:') ||
-    normalized.startsWith('vbscript:') ||
-    normalized.startsWith('data:text/html')
-  );
+
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/.exec(normalized);
+  if (!schemeMatch) return false;
+  const scheme = schemeMatch[1];
+  // All data: URLs are blocked: non-image types can smuggle active markup,
+  // and react-markdown's default URL transform strips data: downstream anyway.
+  return !Object.hasOwn(ALLOWED_URL_SCHEMES, scheme);
 }
 
 const BLOCKED_STYLE_PROPERTIES: Record<string, true> = {
