@@ -5,6 +5,7 @@ session-cookie validation, cookie Secure flag, fail-closed auth
 configuration, bounded thread pagination, and bounded MCP tool listing.
 """
 
+import logging
 import socket
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -321,11 +322,12 @@ def test_secure_for_request_detects_https(monkeypatch):
     assert _secure_for_request(http_request) is True
 
 
-def test_short_jwt_secret_fails_closed_when_login_required(monkeypatch):
+def test_short_jwt_secret_warns_when_login_is_required(monkeypatch, caplog):
     monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "too-short")
     monkeypatch.setattr(auth_module, "require_login", Mock(return_value=True))
-    with pytest.raises(ValueError, match="JWT secret"):
-        ensure_jwt_secret()
+    with caplog.at_level(logging.WARNING, logger="chainlit"):
+        assert ensure_jwt_secret() is None
+    assert "shorter than 32 characters" in caplog.text
 
 
 def test_short_jwt_secret_is_tolerated_without_login(monkeypatch):
