@@ -1,3 +1,4 @@
+import { getSafeElementUrl } from '@/lib/safeElementUrl';
 import {
   ChevronLeft,
   ChevronRight,
@@ -269,7 +270,9 @@ const PDFElement = ({ element }: Props) => {
     return () => observer.disconnect();
   }, []);
 
-  if (!element.url) {
+  const safeUrl = getSafeElementUrl(element.url);
+
+  if (!safeUrl) {
     return null;
   }
 
@@ -277,7 +280,7 @@ const PDFElement = ({ element }: Props) => {
   if (element.display === 'side' || element.display === 'page') {
     return (
       <PDFViewer
-        url={element.url}
+        url={safeUrl}
         name={element.name}
         startPage={element.page}
         className={`${element.display}-pdf w-full h-[80vh] flex-1`}
@@ -308,7 +311,7 @@ const PDFElement = ({ element }: Props) => {
 
         <div className="flex flex-col items-center justify-center pointer-events-none">
           <Document
-            file={element.url}
+            file={safeUrl}
             loading={
               <div className="text-xs text-muted-foreground">
                 Loading preview...
@@ -353,7 +356,7 @@ const PDFElement = ({ element }: Props) => {
             </div>
             <div className="flex-1 w-full bg-background rounded-lg overflow-hidden flex flex-col">
               <PDFViewer
-                url={element.url}
+                url={safeUrl}
                 name={element.name}
                 startPage={element.page}
                 persistentToolbar

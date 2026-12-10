@@ -1161,7 +1161,7 @@ def mock_mcp_transport(monkeypatch: pytest.MonkeyPatch):
         async def initialize(self):
             return None
 
-        async def list_tools(self):
+        async def list_tools(self, params=None):
             return await fake_list_tools()
 
     # What the transports were actually handed. Without this a test can only
@@ -2145,7 +2145,7 @@ class TestConnectMcpConnectTimeout:
             async def initialize(self):
                 await asyncio.Event().wait()  # never resolves
 
-            async def list_tools(self):
+            async def list_tools(self, params=None):
                 return SimpleNamespace(tools=[])  # pragma: no cover - unreachable
 
         return fake_sse_client, HangingInitializeClientSession
@@ -2648,7 +2648,7 @@ class TestConnectMcpStdioEnv:
             async def initialize(self):
                 return None
 
-            async def list_tools(self):
+            async def list_tools(self, params=None):
                 return SimpleNamespace(tools=[])
 
         @asynccontextmanager

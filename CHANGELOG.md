@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** when a data layer persists an element by URL (SQLAlchemy and DynamoDB data layers), and when Langflow loads a schema by URL, the URL is now fetched under an SSRF policy: only http(s) URLs resolving to public addresses are fetched, redirects are re-validated (at most 3), and fetches time out after 30 seconds and 50 MiB by default. Apps that fetch element URLs on private networks must set `CHAINLIT_URL_FETCH_ALLOW_PRIVATE=true`; the limits can be tuned with `CHAINLIT_URL_FETCH_TIMEOUT` and `CHAINLIT_URL_FETCH_MAX_BYTES`.
+- **Breaking:** state-changing HTTP requests that carry a cross-origin `Origin` header are now rejected with 403, including file upload and element/thread mutations. Requests without an `Origin` header (API clients) are unaffected, webhook and OAuth-callback endpoints are exempt, and explicit `allow_origins` entries remain trusted (a `*` wildcard no longer bypasses the check). Cross-origin frontends should configure the expected origin (`CHAINLIT_URL` or `allow_origins`).
+- **Breaking:** startup now fails closed on auth misconfiguration: with login enabled the JWT secret must be at least 32 characters (regenerate one with `chainlit create-secret`), and registering an OAuth callback with no configured OAuth provider and no other login method is refused unless `CHAINLIT_ALLOW_ANONYMOUS=1` is set.
+- **Breaking:** thread pagination now bounds `first` to between 1 and 1000.
+- The auth cookie `Secure` flag can now be forced with `CHAINLIT_COOKIE_SECURE=true`, and is set automatically when the app is served over HTTPS or `CHAINLIT_URL` is an HTTPS URL. `POST /set-session-cookie` now rejects invalid session ids with 400.
+- Connecting an MCP server now bounds tool listing (30 second budget, at most 100 pages and 1000 tools); a server that times out connects with an empty tool list instead of hanging the request.
+- **Breaking:** file and PDF elements whose URL uses a non-http(s)/blob scheme (such as `javascript:` or `data:`) are no longer rendered as links, and raw HTML allowed in Markdown is now sanitized: script/style content, executable URLs in `href`/`src`/`xlink:href`, and positioning-overlay style declarations are removed. Apps that relied on raw HTML of those kinds in messages must use inert markup instead.
+
 ## [3.1.0] - 2026-12-09
 
 3.1.0 is a security release: everyone running Chainlit should upgrade. Changes that may need action are marked **Breaking:**; the upgrade guide (https://github.com/chainlit-community/chainlit/blob/3.1.0/docs/releases/3.1.0.md) explains what to do for each. Some advisories are still waiting for a CVE ID. Rather than hold back the fixes, we are releasing now, and we will add the IDs here once they are assigned.

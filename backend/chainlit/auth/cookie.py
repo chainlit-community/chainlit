@@ -24,7 +24,32 @@ assert _cookie_samesite in [
 ], (
     "Invalid value for CHAINLIT_COOKIE_SAMESITE. Must be one of 'lax', 'strict' or 'none'."
 )
-_cookie_secure = _cookie_samesite == "none"
+
+
+def _get_cookie_secure() -> bool:
+    """Resolve the Secure flag; SameSite=None always requires it.
+
+    CHAINLIT_COOKIE_SECURE=true forces Secure on HTTPS deployments. The flag is
+    opt-in because Secure cookies are dropped by browsers on plain HTTP. Leave
+    it unset for HTTP deployments; CHAINLIT_COOKIE_SAMESITE=none still forces
+    Secure on its own because browsers reject SameSite=None without it.
+    """
+    raw = os.environ.get("CHAINLIT_COOKIE_SECURE")
+    if raw is None:
+        return _cookie_samesite == "none"
+
+    value = raw.strip().lower()
+    if value in ("true", "1"):
+        return True
+    if value in ("false", "0"):
+        return _cookie_samesite == "none"
+
+    raise ValueError(
+        "Invalid value for CHAINLIT_COOKIE_SECURE. Must be 'true', '1', 'false' or '0'."
+    )
+
+
+_cookie_secure = _get_cookie_secure()
 if _cookie_root_path := os.environ.get("CHAINLIT_ROOT_PATH", None):
     _cookie_path = _cookie_root_path
 else:
@@ -124,6 +149,21 @@ def get_token_from_cookies(cookies: dict[str, str]) -> Optional[str]:
     return _get_chunked_cookie(cookies, _auth_cookie_name)
 
 
+def _secure_for_request(request: Request) -> bool:
+    """Mark the auth cookie Secure whenever the app is served over HTTPS.
+
+    CHAINLIT_COOKIE_SECURE still forces or disables the flag. Auto-detection
+    covers the common direct-HTTPS and CHAINLIT_URL deployments without
+    breaking plain-HTTP development, where a Secure cookie would be dropped.
+    """
+    if _cookie_secure:
+        return True
+    if request.url.scheme == "https":
+        return True
+    chainlit_url = os.environ.get("CHAINLIT_URL")
+    return bool(chainlit_url and chainlit_url.lower().startswith("https://"))
+
+
 def set_auth_cookie(request: Request, response: Response, token: str):
     """
     Helper function to set the authentication cookie with secure parameters
@@ -131,6 +171,7 @@ def set_auth_cookie(request: Request, response: Response, token: str):
     """
 
     _chunk_size = 3000
+    secure = _secure_for_request(request)
 
     existing_cookies = {
         k for k in request.cookies.keys() if k.startswith(_auth_cookie_name)
@@ -146,7 +187,7 @@ def set_auth_cookie(request: Request, response: Response, token: str):
                 key=k,
                 value=chunk,
                 httponly=True,
-                secure=_cookie_secure,
+                secure=secure,
                 samesite=_cookie_samesite,
                 max_age=config.project.user_session_timeout,
                 path=_cookie_path,
@@ -159,7 +200,7 @@ def set_auth_cookie(request: Request, response: Response, token: str):
             key=_auth_cookie_name,
             value=token,
             httponly=True,
-            secure=_cookie_secure,
+            secure=secure,
             samesite=_cookie_samesite,
             max_age=config.project.user_session_timeout,
             path=_cookie_path,
@@ -170,7 +211,7 @@ def set_auth_cookie(request: Request, response: Response, token: str):
     # Delete remaining prior cookies/cookie chunks
     for k in existing_cookies:
         response.delete_cookie(
-            key=k, path=_cookie_path, secure=_cookie_secure, samesite=_cookie_samesite
+            key=k, path=_cookie_path, secure=secure, samesite=_cookie_samesite
         )
 
     _delete_legacy_auth_cookies(request, response)
@@ -181,13 +222,15 @@ def clear_auth_cookie(request: Request, response: Response):
     Helper function to clear the authentication cookie
     """
 
+    secure = _secure_for_request(request)
+
     existing_cookies = {
         k for k in request.cookies.keys() if k.startswith(_auth_cookie_name)
     }
 
     for k in existing_cookies:
         response.delete_cookie(
-            key=k, path=_cookie_path, secure=_cookie_secure, samesite=_cookie_samesite
+            key=k, path=_cookie_path, secure=secure, samesite=_cookie_samesite
         )
 
     _delete_legacy_auth_cookies(request, response)

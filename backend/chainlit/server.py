@@ -36,6 +36,8 @@ from watchfiles import awatch
 
 from chainlit.auth import create_jwt, decode_jwt, get_configuration, get_current_user
 from chainlit.auth.cookie import (
+    _cookie_samesite,
+    _secure_for_request,
     clear_auth_cookie,
     clear_oauth_state_cookie,
     set_auth_cookie,
@@ -60,11 +62,14 @@ from chainlit.data.acl import is_thread_author
 from chainlit.file_serving import served_mime_type
 from chainlit.logger import logger
 from chainlit.markdown import get_markdown_str
+from chainlit.mcp_protocol import list_tools_bounded
 from chainlit.oauth_providers import get_oauth_provider
+from chainlit.origin_guard import _csrf_guard
 from chainlit.secret import random_secret
 from chainlit.session import (
     McpSession,
     WebsocketSession,
+    is_valid_session_id,
     select_chat_profile,
     stop_mcp_task,
 )
@@ -267,7 +272,10 @@ class SafariWebSocketsCompatibleGZipMiddleware(GZipMiddleware):
 app.add_middleware(SafariWebSocketsCompatibleGZipMiddleware)
 
 # config.run.root_path is only set when started with --root-path. Not on submounts.
-router = APIRouter(prefix=config.run.root_path)
+# Every state-changing route on this router requires a trusted browser
+# Origin (webhooks/callbacks exempt inside the guard); GET routes and
+# header-less API clients are unaffected.
+router = APIRouter(prefix=config.run.root_path, dependencies=[Depends(_csrf_guard)])
 
 
 @router.get("/public/{filename:path}")
@@ -791,15 +799,16 @@ async def set_session_cookie(request: Request, response: Response):
     body = await request.json()
     session_id = body.get("session_id")
 
-    is_local = request.client and request.client.host in ["127.0.0.1", "localhost"]
+    if not is_valid_session_id(session_id):
+        raise HTTPException(status_code=400, detail="Invalid session id")
 
     response.set_cookie(
         key="X-Chainlit-Session-id",
         value=session_id,
         path="/",
         httponly=True,
-        secure=not is_local,
-        samesite="lax" if is_local else "none",
+        secure=_secure_for_request(request),
+        samesite=_cookie_samesite,
     )
 
     return {"message": "Session cookie set"}
@@ -1934,7 +1943,7 @@ async def connect_mcp(
                 "Error closing old MCP session %s", payload.name, exc_info=True
             )
 
-    tool_list = await mcp_client_session.list_tools()
+    tools = await list_tools_bounded(mcp_client_session, mcp_connection.name)
 
     # `type` (named servers) vs `clientType` (user-provided) — IMcp in
     # libs/react-client/src/types/mcp.ts declares both as optional, not
@@ -1942,7 +1951,7 @@ async def connect_mcp(
     # as null.
     mcp_payload: Dict[str, object] = {
         "name": mcp_connection.name,
-        "tools": [{"name": t.name} for t in tool_list.tools],
+        "tools": [{"name": t.name} for t in tools],
         "isUserProvided": is_user_provided,
         # Only echo url/headers back for user-provided servers — the client
         # already sent those. For named servers they come from the
