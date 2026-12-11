@@ -61,10 +61,12 @@ from chainlit.file_serving import served_mime_type
 from chainlit.logger import logger
 from chainlit.markdown import get_markdown_str
 from chainlit.oauth_providers import get_oauth_provider
+from chainlit.origin_guard import _csrf_guard
 from chainlit.secret import random_secret
 from chainlit.session import (
     McpSession,
     WebsocketSession,
+    is_valid_session_id,
     select_chat_profile,
     stop_mcp_task,
 )
@@ -267,7 +269,10 @@ class SafariWebSocketsCompatibleGZipMiddleware(GZipMiddleware):
 app.add_middleware(SafariWebSocketsCompatibleGZipMiddleware)
 
 # config.run.root_path is only set when started with --root-path. Not on submounts.
-router = APIRouter(prefix=config.run.root_path)
+# Every state-changing route on this router requires a trusted browser
+# Origin (webhooks/callbacks exempt inside the guard); GET routes and
+# header-less API clients are unaffected.
+router = APIRouter(prefix=config.run.root_path, dependencies=[Depends(_csrf_guard)])
 
 
 @router.get("/public/{filename:path}")
@@ -790,6 +795,9 @@ _language_pattern = (
 async def set_session_cookie(request: Request, response: Response):
     body = await request.json()
     session_id = body.get("session_id")
+
+    if not is_valid_session_id(session_id):
+        raise HTTPException(status_code=400, detail="Invalid session id")
 
     is_local = request.client and request.client.host in ["127.0.0.1", "localhost"]
 
