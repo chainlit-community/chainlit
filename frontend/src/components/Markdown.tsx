@@ -1,3 +1,4 @@
+import { sanitizeRawHtml } from '@/lib/sanitizeHtml';
 import { cn } from '@/lib/utils';
 import { omit } from 'lodash';
 import { useContext, useMemo } from 'react';
@@ -113,10 +114,10 @@ const Markdown = ({
   const rehypePlugins = useMemo(() => {
     let rehypePlugins: PluggableList = [];
     if (allowHtml) {
-      rehypePlugins = [rehypeRaw as any, ...rehypePlugins];
+      rehypePlugins = [rehypeRaw, sanitizeRawHtml, ...rehypePlugins];
     }
     if (latex) {
-      rehypePlugins = [rehypeKatex as any, ...rehypePlugins];
+      rehypePlugins = [rehypeKatex, ...rehypePlugins];
     }
     return rehypePlugins;
   }, [allowHtml, latex]);
@@ -171,6 +172,9 @@ const Markdown = ({
           }
         },
         img: (image: any) => {
+          if (!image.src) {
+            return null;
+          }
           // Check if the image source is actually a video file
           const src = image.src.startsWith('/public')
             ? apiClient.buildEndpoint(image.src)
