@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import aiofiles
-import aiohttp
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
@@ -27,6 +26,7 @@ from chainlit.types import (
     ThreadDict,
     ThreadFilter,
 )
+from chainlit.url_fetch import fetch_url_bytes
 from chainlit.user import PersistedUser, User
 
 if TYPE_CHECKING:
@@ -613,12 +613,7 @@ class SQLAlchemyDataLayer(BaseDataLayer):
             async with aiofiles.open(element.path, "rb") as f:
                 content = await f.read()
         elif element.url:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(element.url) as response:
-                    if response.status == 200:
-                        content = await response.read()
-                    else:
-                        content = None
+            content = await fetch_url_bytes(element.url)
         elif element.content:
             content = element.content
         else:

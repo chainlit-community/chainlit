@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** when a data layer persists an element by URL (SQLAlchemy and DynamoDB data layers), and when Langflow loads a schema by URL, the URL is now fetched under an SSRF policy: only http(s) URLs resolving to public addresses are fetched, redirects are re-validated (at most 3), and fetches time out after 30 seconds and 50 MiB by default. Apps that fetch element URLs on private networks must set `CHAINLIT_URL_FETCH_ALLOW_PRIVATE=true`; the limits can be tuned with `CHAINLIT_URL_FETCH_TIMEOUT` and `CHAINLIT_URL_FETCH_MAX_BYTES`.
+
 ## [3.1.0] - 2026-12-09
 
 3.1.0 is a security release: everyone running Chainlit should upgrade. Changes that may need action are marked **Breaking:**; the upgrade guide (https://github.com/chainlit-community/chainlit/blob/3.1.0/docs/releases/3.1.0.md) explains what to do for each. Some advisories are still waiting for a CVE ID. Rather than hold back the fixes, we are releasing now, and we will add the IDs here once they are assigned.
