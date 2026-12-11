@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 from dataclasses import field
 
 from dataclasses_json import DataClassJsonMixin
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic.dataclasses import dataclass
 
 InputWidgetType = Literal[
@@ -52,7 +52,7 @@ class ThreadDict(TypedDict):
 
 
 class Pagination(BaseModel):
-    first: int
+    first: int = Field(ge=1, le=1000)
     cursor: Optional[str] = None
 
 
