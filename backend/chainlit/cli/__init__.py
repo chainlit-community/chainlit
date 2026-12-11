@@ -11,7 +11,7 @@ import uvicorn
 nest_asyncio.apply()
 
 # ruff: noqa: E402
-from chainlit.auth import ensure_jwt_secret
+from chainlit.auth import ensure_auth_configuration
 from chainlit.cache import init_lc_cache
 from chainlit.config import (
     BACKEND_ROOT,
@@ -87,7 +87,7 @@ def run_chainlit(target: str):
     config.run.module_name = target
     load_module(config.run.module_name)
 
-    ensure_jwt_secret()
+    ensure_auth_configuration()
     assert_app()
 
     # Create the chainlit.md file if it doesn't exist
