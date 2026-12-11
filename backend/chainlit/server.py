@@ -60,6 +60,7 @@ from chainlit.data.acl import is_thread_author
 from chainlit.file_serving import served_mime_type
 from chainlit.logger import logger
 from chainlit.markdown import get_markdown_str
+from chainlit.mcp_protocol import list_tools_bounded
 from chainlit.oauth_providers import get_oauth_provider
 from chainlit.secret import random_secret
 from chainlit.session import (
@@ -1934,7 +1935,7 @@ async def connect_mcp(
                 "Error closing old MCP session %s", payload.name, exc_info=True
             )
 
-    tool_list = await mcp_client_session.list_tools()
+    tools = await list_tools_bounded(mcp_client_session, mcp_connection.name)
 
     # `type` (named servers) vs `clientType` (user-provided) — IMcp in
     # libs/react-client/src/types/mcp.ts declares both as optional, not
@@ -1942,7 +1943,7 @@ async def connect_mcp(
     # as null.
     mcp_payload: Dict[str, object] = {
         "name": mcp_connection.name,
-        "tools": [{"name": t.name} for t in tool_list.tools],
+        "tools": [{"name": t.name} for t in tools],
         "isUserProvided": is_user_provided,
         # Only echo url/headers back for user-provided servers — the client
         # already sent those. For named servers they come from the
