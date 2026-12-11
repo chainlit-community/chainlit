@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from packaging import version
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from chainlit.auth import ensure_jwt_secret
+from chainlit.auth import ensure_auth_configuration
 from chainlit.context import context
 from chainlit.logger import logger
 
@@ -156,7 +156,7 @@ def mount_chainlit(app: FastAPI, target: str, path="/chainlit"):
     config.run.module_name = target
     load_module(config.run.module_name)
 
-    ensure_jwt_secret()
+    ensure_auth_configuration()
 
     class ChainlitMiddleware(BaseHTTPMiddleware):
         """Middleware to handle path routing for submounted Chainlit applications.

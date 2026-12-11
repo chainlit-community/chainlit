@@ -36,6 +36,8 @@ from watchfiles import awatch
 
 from chainlit.auth import create_jwt, decode_jwt, get_configuration, get_current_user
 from chainlit.auth.cookie import (
+    _session_cookie_samesite,
+    _session_cookie_secure,
     clear_auth_cookie,
     clear_oauth_state_cookie,
     set_auth_cookie,
@@ -791,15 +793,15 @@ async def set_session_cookie(request: Request, response: Response):
     body = await request.json()
     session_id = body.get("session_id")
 
-    is_local = request.client and request.client.host in ["127.0.0.1", "localhost"]
+    samesite = _session_cookie_samesite(request)
 
     response.set_cookie(
         key="X-Chainlit-Session-id",
         value=session_id,
         path="/",
         httponly=True,
-        secure=not is_local,
-        samesite="lax" if is_local else "none",
+        secure=_session_cookie_secure(request, samesite),
+        samesite=samesite,
     )
 
     return {"message": "Session cookie set"}

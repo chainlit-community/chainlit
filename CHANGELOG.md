@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** startup now fails closed when an OAuth callback is registered with no configured OAuth provider and no other login method, unless `CHAINLIT_ALLOW_ANONYMOUS=1` is set. A JWT secret shorter than 32 characters with login enabled now logs a startup warning urging a stronger secret (run `chainlit create-secret`); a missing secret remains a startup error.
+- The auth cookie `Secure` flag can now be forced with `CHAINLIT_COOKIE_SECURE=true`, and is set automatically when the app is served over HTTPS or `CHAINLIT_URL` is an HTTPS URL. The `X-Chainlit-Session-id` sticky cookie set by `POST /set-session-cookie` keeps its previous behaviour (`SameSite=None; Secure` for non-local clients, `SameSite=lax` for plain-HTTP loopback) independent of `CHAINLIT_COOKIE_SAMESITE` unless that variable is explicitly set, so cross-site copilot and custom-client deployments keep load-balancer session affinity without extra configuration.
+
 ## [3.1.0] - 2026-12-09
 
 3.1.0 is a security release: everyone running Chainlit should upgrade. Changes that may need action are marked **Breaking:**; the upgrade guide (https://github.com/chainlit-community/chainlit/blob/3.1.0/docs/releases/3.1.0.md) explains what to do for each. Some advisories are still waiting for a CVE ID. Rather than hold back the fixes, we are releasing now, and we will add the IDs here once they are assigned.
