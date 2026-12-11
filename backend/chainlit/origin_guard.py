@@ -54,25 +54,6 @@ def _configured_external_origin(request: Request) -> Optional[tuple[str, str, in
     return _normalized_origin(request.url.scheme, host)
 
 
-def _is_json_same_origin(request: Request) -> bool:
-    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if content_type != "application/json":
-        return False
-    origin = request.headers.get("origin")
-    if not origin:
-        return True
-    parsed = urllib.parse.urlsplit(origin)
-    origin_tuple = _normalized_origin(parsed.scheme, parsed.netloc)
-    if origin_tuple is None:
-        return False
-    # An HTTPS request must not accept an HTTP Origin solely because
-    # CHAINLIT_URL was configured as HTTP.
-    if request.url.scheme == "https" and origin_tuple[0] != "https":
-        return False
-    expected = _configured_external_origin(request)
-    return expected is not None and origin_tuple == expected
-
-
 def _require_same_origin(request: Request) -> None:
     """Reject a present cross-origin Origin header on state-changing routes.
 
