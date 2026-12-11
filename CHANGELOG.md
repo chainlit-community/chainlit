@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** state-changing HTTP requests that carry a cross-origin `Origin` header are now rejected with 403, including file upload and element/thread mutations. Requests without an `Origin` header (API clients) are unaffected, webhook and OAuth-callback endpoints are exempt, and explicit `allow_origins` entries remain trusted (a `*` wildcard no longer bypasses the check). Cross-origin frontends should configure the expected origin (`CHAINLIT_URL` or `allow_origins`). Origin comparison normalizes default ports, so `https://app.example:443` in `CHAINLIT_URL` matches the browser's `https://app.example` Origin. `POST /set-session-cookie` now rejects invalid session ids with 400.
+
 ## [3.1.0] - 2026-12-09
 
 3.1.0 is a security release: everyone running Chainlit should upgrade. Changes that may need action are marked **Breaking:**; the upgrade guide (https://github.com/chainlit-community/chainlit/blob/3.1.0/docs/releases/3.1.0.md) explains what to do for each. Some advisories are still waiting for a CVE ID. Rather than hold back the fixes, we are releasing now, and we will add the IDs here once they are assigned.
