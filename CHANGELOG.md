@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Breaking:** raw HTML allowed in Markdown (`unsafe_allow_html`) is now sanitized: script/style content, executable URLs in `href`/`src`/`xlink:href`, and positioning-overlay style declarations are removed, along with images whose source is sanitized away. Apps that relied on raw HTML of those kinds in messages must use inert markup instead.
+
 ## [3.1.0] - 2026-12-09
 
 3.1.0 is a security release: everyone running Chainlit should upgrade. Changes that may need action are marked **Breaking:**; the upgrade guide (https://github.com/chainlit-community/chainlit/blob/3.1.0/docs/releases/3.1.0.md) explains what to do for each. Some advisories are still waiting for a CVE ID. Rather than hold back the fixes, we are releasing now, and we will add the IDs here once they are assigned.
