@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -287,6 +288,26 @@ class TestStepClass:
             async with Step(name="parent_step") as parent:
                 async with Step(name="child_step") as child:
                     assert child.parent_id == parent.id
+
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("send failed"), asyncio.CancelledError()]
+    )
+    async def test_step_entry_failure_restores_parent(
+        self, mock_chainlit_context, error
+    ):
+        async with mock_chainlit_context:
+            async with Step(name="agent") as parent:
+                failed = Step(name="first", type="tool")
+                with patch.object(failed, "send", side_effect=error):
+                    with pytest.raises(type(error)):
+                        async with failed:
+                            pytest.fail("step body should not run")
+
+                steps = local_steps.get()
+                assert steps
+                assert steps[-1] is parent
+                async with Step(name="second", type="tool") as sibling:
+                    assert sibling.parent_id == parent.id
 
     async def test_step_local_steps_tracking(self, mock_chainlit_context):
         """Test that local_steps tracks step hierarchy."""
