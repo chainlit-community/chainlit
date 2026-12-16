@@ -16,8 +16,10 @@ from .fakes.oidc import c_hash, generate_signing_key, jwks_document, mint_id_tok
 from .fakes.providers import (
     ALL_SPECS,
     AWS_COGNITO,
+    AZURE_AD,
     GITHUB,
     GOOGLE,
+    KEYCLOAK,
     OKTA,
 )
 from .fakes.server import FakeAuthorizationServer
@@ -491,6 +493,47 @@ def test_userinfo_rejects_token_scheme_for_non_github_providers():
         )
     )
     assert token_scheme_response.status_code == 401
+
+
+@pytest.mark.respx(assert_all_mocked=True, assert_all_called=False)
+@pytest.mark.parametrize(
+    "spec",
+    [GOOGLE, AZURE_AD, OKTA, KEYCLOAK, AWS_COGNITO],
+    ids=lambda s: s.id,
+)
+def test_discovery_and_jwks_routes_are_served_at_their_documented_urls(
+    spec, oauth_harness
+):
+    """These are optional routes today's app never calls, but the fake
+    serves them -- through the real respx-mocked route, not by calling the
+    handler directly with an invented document -- at each provider's own
+    documented well-known URL, with a faithful issuer."""
+
+    harness = oauth_harness(spec)
+
+    with httpx2.Client() as client:
+        discovery_response = client.get(spec.discovery_url(harness.env))
+        assert discovery_response.status_code == 200
+        document = discovery_response.json()
+
+        jwks_response = client.get(document["jwks_uri"])
+        assert jwks_response.status_code == 200
+        served_jwk = jwks_response.json()["keys"][0]
+        assert served_jwk["kid"] == harness.fake.signing_key.kid
+
+    if spec.discovery_issuer_is_template:
+        assert "{tenantid}" in document["issuer"]
+    else:
+        assert document["issuer"] == spec.id_token_issuer(harness.env)
+
+    if spec is GOOGLE:
+        assert document["issuer"] == "https://accounts.google.com"
+    if spec is OKTA:
+        assert "/oauth2/default" in spec.discovery_url(harness.env)
+    if spec is KEYCLOAK:
+        assert "/realms/chainlit" in spec.discovery_url(harness.env)
+    if spec is AWS_COGNITO:
+        assert "cognito-idp.us-east-1.amazonaws.com" in document["issuer"]
 
 
 def _public_key_for(key):
