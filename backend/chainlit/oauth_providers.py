@@ -3,7 +3,7 @@ import os
 import urllib.parse
 from typing import Dict, List, Optional, Tuple
 
-import httpx
+import httpx2
 from fastapi import HTTPException
 
 from chainlit.secret import random_secret
@@ -78,7 +78,7 @@ class GithubOAuthProvider(OAuthProvider):
             "client_secret": self.client_secret,
             "code": code,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 self.token_url,
                 data=payload,
@@ -94,7 +94,7 @@ class GithubOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             user_response = await client.get(
                 self.user_info_url,
                 headers={"Authorization": f"token {token}"},
@@ -142,7 +142,7 @@ class GoogleOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 "https://oauth2.googleapis.com/token",
                 data=payload,
@@ -158,7 +158,7 @@ class GoogleOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 "https://www.googleapis.com/userinfo/v2/me",
                 headers={"Authorization": f"Bearer {token}"},
@@ -214,7 +214,7 @@ class AzureADOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 self.token_url,
                 data=payload,
@@ -233,7 +233,7 @@ class AzureADOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 "https://graph.microsoft.com/v1.0/me",
                 headers={"Authorization": f"Bearer {token}"},
@@ -311,7 +311,7 @@ class AzureADHybridOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 self.token_url,
                 data=payload,
@@ -330,7 +330,7 @@ class AzureADHybridOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 "https://graph.microsoft.com/v1.0/me",
                 headers={"Authorization": f"Bearer {token}"},
@@ -407,7 +407,7 @@ class OktaOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 f"{self.domain}/oauth2{self.get_authorization_server_path()}/v1/token",
                 data=payload,
@@ -423,7 +423,7 @@ class OktaOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 f"{self.domain}/oauth2{self.get_authorization_server_path()}/v1/userinfo",
                 headers={"Authorization": f"Bearer {token}"},
@@ -472,7 +472,7 @@ class Auth0OAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 f"{self.domain}/oauth/token",
                 data=payload,
@@ -488,7 +488,7 @@ class Auth0OAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 f"{self.original_domain}/userinfo",
                 headers={"Authorization": f"Bearer {token}"},
@@ -533,7 +533,7 @@ class DescopeOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 f"{self.domain}/token",
                 data=payload,
@@ -549,7 +549,7 @@ class DescopeOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 f"{self.domain}/userinfo", headers={"Authorization": f"Bearer {token}"}
             )
@@ -594,7 +594,7 @@ class AWSCognitoOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 self.token_url,
                 data=payload,
@@ -613,7 +613,7 @@ class AWSCognitoOAuthProvider(OAuthProvider):
         user_info_url = (
             f"https://{os.environ.get('OAUTH_COGNITO_DOMAIN')}/oauth2/userInfo"
         )
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 user_info_url,
                 headers={"Authorization": f"Bearer {token}"},
@@ -665,7 +665,7 @@ class GitlabOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 f"{self.domain}/oauth/token",
                 data=payload,
@@ -681,7 +681,7 @@ class GitlabOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 f"{self.domain}/oauth/userinfo",
                 headers={"Authorization": f"Bearer {token}"},
@@ -733,7 +733,7 @@ class KeycloakOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(
                 f"{self.base_url}/realms/{self.realm}/protocol/openid-connect/token",
                 data=payload,
@@ -751,7 +751,7 @@ class KeycloakOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 f"{self.base_url}/realms/{self.realm}/protocol/openid-connect/userinfo",
                 headers={"Authorization": f"Bearer {token}"},
@@ -801,7 +801,7 @@ class GenericOAuthProvider(OAuthProvider):
             "grant_type": "authorization_code",
             "redirect_uri": url,
         }
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.post(self.token_url, data=payload)
             response.raise_for_status()
             return response.json()
@@ -814,7 +814,7 @@ class GenericOAuthProvider(OAuthProvider):
         return token
 
     async def get_user_info(self, token: str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(
                 self.user_info_url,
                 headers={"Authorization": f"Bearer {token}"},

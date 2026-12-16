@@ -32,7 +32,9 @@ classifiers = [
 ]
 
 dependencies = [
+    # mcp.py (MCP SDK v1) still needs httpx clients; drop with the SDK v2 move (#90)
     "httpx>=0.23.0",
+    "httpx2>=2.18.0",
     "dataclasses_json>=0.6.7,<0.7.0",
     "fastapi>=0.133.0",
     "starlette>=1.3.1",

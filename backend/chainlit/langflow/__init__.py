@@ -7,14 +7,14 @@ if not check_module_version("langflow", "0.1.4"):
 
 from typing import Dict, Optional, Union
 
-import httpx
+import httpx2
 
 
 async def load_flow(schema: Union[Dict, str], tweaks: Optional[Dict] = None):
     from langflow import load_flow_from_json
 
     if isinstance(schema, str):
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(schema)
             if response.status_code != 200:
                 raise ValueError(f"Error: {response.text}")

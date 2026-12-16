@@ -5,7 +5,7 @@ import uuid
 from functools import partial
 from typing import Dict, List, Optional, Union
 
-import httpx
+import httpx2
 from slack_bolt.adapter.fastapi.async_handler import AsyncSlackRequestHandler
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
@@ -48,7 +48,7 @@ class SlackEmitter(BaseChainlitEmitter):
         if persisted_file:
             file = str(persisted_file["path"])
         elif file_url := element_dict.get("url"):
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 response = await client.get(file_url)
                 if response.status_code == 200:
                     file = response.content
@@ -253,7 +253,7 @@ async def fetch_message_history(
 
 async def download_slack_file(url, token):
     headers = {"Authorization": f"Bearer {token}"}
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         response = await client.get(url, headers=headers)
         if response.status_code == 200:
             return response.content

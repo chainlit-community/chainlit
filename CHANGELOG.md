@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** OAuth login and the Slack, Discord, Teams and Langflow integrations now make their HTTP requests with httpx2 (https://github.com/pydantic/httpx2), the maintained fork of httpx, instead of httpx. httpx2 verifies TLS certificates against the operating system's certificate store instead of the certifi bundle. Deployments whose image has no system CA certificates (for example some minimal or distroless images) must install them (e.g. the `ca-certificates` package) or set `SSL_CERT_FILE` to a CA bundle, such as the path printed by `python -m certifi`. Certificates from a private CA that is installed in the OS store are now trusted. These requests now raise httpx2 exceptions, which are not subclasses of the httpx ones: code that catches `httpx` exceptions around the built-in OAuth providers, around sending an element with a `url` (for example `cl.Image(url=...).send()`) in a Slack or Discord app, or around `chainlit.langflow.load_flow()` with a URL, must catch the `httpx2` ones instead; test mocks that patch `httpx.AsyncClient`, or use respx or pytest-httpx, no longer intercept these requests. Logging configured for the `httpx` logger must also name `httpx2`, and the User-Agent these requests send becomes `python-httpx2/<version>`. `NO_PROXY` entries written as `*.example.com` or as an IP range such as `10.0.0.0/8` now bypass the proxy for these requests, where httpx used to send them through it; check `NO_PROXY` if your egress for these integrations must go through a proxy. MCP connections still use httpx.
+
 ### Fixed
 
 - When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.

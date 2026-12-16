@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from botbuilder.core import TurnContext
     from botbuilder.schema import Activity
 
-import httpx
+import httpx2
 from botbuilder.core import (
     BotFrameworkAdapter,
     BotFrameworkAdapterSettings,
@@ -174,7 +174,7 @@ async def get_user(teams_user: ChannelAccount):
 
 
 async def download_teams_file(url: str):
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         response = await client.get(url)
         if response.status_code == 200:
             return response.content
