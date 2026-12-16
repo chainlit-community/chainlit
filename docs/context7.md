@@ -11,12 +11,13 @@ Pre-resolved library IDs for [Context7 MCP](https://context7.com). Use these whe
 
 ## Backend
 
-| Library/Framework | Context7 Library ID             | Notes                                      |
-| ----------------- | ------------------------------- | ------------------------------------------ |
-| Pydantic          | /websites/pydantic_dev          | Models, validation, serialization          |
-| FastAPI           | /websites/fastapi_tiangolo      | Web framework, async endpoints             |
-| HTTPX             | /encode/httpx                   | Async HTTP client (core dependency)        |
-| python-socketio   | /miguelgrinberg/python-socketio | SocketIO server — core real-time transport |
+| Library/Framework | Context7 Library ID             | Notes                                        |
+| ----------------- | ------------------------------- | -------------------------------------------- |
+| Pydantic          | /websites/pydantic_dev          | Models, validation, serialization            |
+| FastAPI           | /websites/fastapi_tiangolo      | Web framework, async endpoints               |
+| HTTPX             | /encode/httpx                   | Async HTTP client (MCP, until SDK v2)        |
+| HTTPX2            | /pydantic/httpx2                | Async HTTP client for OAuth and integrations |
+| python-socketio   | /miguelgrinberg/python-socketio | SocketIO server — core real-time transport   |
 
 ## LLM integrations
 

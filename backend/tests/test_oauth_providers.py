@@ -1,7 +1,7 @@
 import os
 from unittest.mock import AsyncMock, Mock, patch
 
-import httpx
+import httpx2
 import pytest
 from fastapi import HTTPException
 
@@ -166,7 +166,7 @@ class TestGithubOAuthProvider:
             mock_response.text = "access_token=test_token&token_type=bearer"
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -194,7 +194,7 @@ class TestGithubOAuthProvider:
             mock_response.text = "access_token=github_token_123&token_type=bearer"
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -219,7 +219,7 @@ class TestGithubOAuthProvider:
             mock_response.text = "error=invalid_grant"
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -256,7 +256,7 @@ class TestGithubOAuthProvider:
             ]
             mock_emails_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_get = AsyncMock(
                     side_effect=[mock_user_response, mock_emails_response]
                 )
@@ -314,7 +314,7 @@ class TestGoogleOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -345,7 +345,7 @@ class TestGoogleOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.get = AsyncMock(
                     return_value=mock_response
                 )
@@ -424,7 +424,7 @@ class TestAzureADOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -461,7 +461,7 @@ class TestAzureADOAuthProvider:
             mock_photo_response.aread = AsyncMock(return_value=b"photo_data")
             mock_photo_response.headers = {"Content-Type": "image/jpeg"}
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_get = AsyncMock(
                     side_effect=[mock_user_response, mock_photo_response]
                 )
@@ -697,7 +697,7 @@ class TestAzureADHybridOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -734,7 +734,7 @@ class TestAzureADHybridOAuthProvider:
             mock_photo_response.aread = AsyncMock(return_value=b"photo_bytes")
             mock_photo_response.headers = {"Content-Type": "image/png"}
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_get = AsyncMock(
                     side_effect=[mock_user_response, mock_photo_response]
                 )
@@ -787,7 +787,7 @@ class TestDescopeOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -817,7 +817,7 @@ class TestDescopeOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.get = AsyncMock(
                     return_value=mock_response
                 )
@@ -886,7 +886,7 @@ class TestAWSCognitoOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -917,7 +917,7 @@ class TestAWSCognitoOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.get = AsyncMock(
                     return_value=mock_response
                 )
@@ -986,7 +986,7 @@ class TestGitlabOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -1017,7 +1017,7 @@ class TestGitlabOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.get = AsyncMock(
                     return_value=mock_response
                 )
@@ -1097,7 +1097,7 @@ class TestKeycloakOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
@@ -1130,7 +1130,7 @@ class TestKeycloakOAuthProvider:
             }
             mock_response.raise_for_status = Mock()
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.get = AsyncMock(
                     return_value=mock_response
                 )
@@ -1200,16 +1200,16 @@ class TestOAuthProviderEdgeCases:
             provider = GithubOAuthProvider()
 
             mock_response = Mock()
-            mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            mock_response.raise_for_status.side_effect = httpx2.HTTPStatusError(
                 "Error", request=Mock(), response=Mock()
             )
 
-            with patch("httpx.AsyncClient") as mock_client:
+            with patch("httpx2.AsyncClient") as mock_client:
                 mock_client.return_value.__aenter__.return_value.post = AsyncMock(
                     return_value=mock_response
                 )
 
-                with pytest.raises(httpx.HTTPStatusError):
+                with pytest.raises(httpx2.HTTPStatusError):
                     await provider.get_raw_token_response("code", "url")
 
     def test_provider_strips_trailing_slash_from_domain(self):

@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 import discord
 import filetype
-import httpx
+import httpx2
 from discord.ui import Button, View
 
 from chainlit.config import config
@@ -73,7 +73,7 @@ class DiscordEmitter(BaseChainlitEmitter):
             file = str(persisted_file["path"])
             mime = element_dict.get("mime")
         elif file_url := element_dict.get("url"):
-            async with httpx.AsyncClient() as client:
+            async with httpx2.AsyncClient() as client:
                 response = await client.get(file_url)
                 if response.status_code == 200:
                     file = BytesIO(response.content)
@@ -172,7 +172,7 @@ async def get_user(discord_user: Union[discord.User, discord.Member]):
 
 
 async def download_discord_file(url: str):
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         response = await client.get(url)
         if response.status_code == 200:
             return response.content
