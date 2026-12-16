@@ -1,0 +1,10 @@
+{
+  "id": "100000000000000000001",
+  "email": "alice@example.com",
+  "verified_email": true,
+  "name": "Alice Example",
+  "given_name": "Alice",
+  "family_name": "Example",
+  "picture": "https://lh3.googleusercontent.com/a/ACg8ocExample=s96-c",
+  "locale": "en"
+}
