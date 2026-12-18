@@ -661,7 +661,9 @@ mypy = [
 tests = [
     { name = "aiosqlite" },
     { name = "botbuilder-core" },
+    { name = "cryptography" },
     { name = "discord" },
+    { name = "httpx2-respx" },
     { name = "langchain" },
     { name = "llama-index" },
     { name = "matplotlib" },
@@ -695,6 +697,7 @@ requires-dist = [
     { name = "botbuilder-core", marker = "extra == 'tests'", specifier = ">=4.15.0,<5.0.0" },
     { name = "boto3", marker = "extra == 'custom-data'", specifier = ">=1.34.73,<2.0.0" },
     { name = "click", specifier = ">=8.1.3,<9.0.0" },
+    { name = "cryptography", marker = "extra == 'tests'", specifier = ">=50.0.2,<51" },
     { name = "dataclasses-json", specifier = ">=0.6.7,<0.7.0" },
     { name = "discord", marker = "extra == 'tests'", specifier = ">=2.3.2,<3.0.0" },
     { name = "fastapi", specifier = ">=0.133.0" },
@@ -702,6 +705,7 @@ requires-dist = [
     { name = "google-cloud-storage", marker = "extra == 'custom-data'", specifier = ">=2.19.0,<4.0.0" },
     { name = "httpx", specifier = ">=0.23.0" },
     { name = "httpx2", specifier = ">=2.18.0" },
+    { name = "httpx2-respx", marker = "extra == 'tests'", specifier = ">=1.2.1,<2" },
     { name = "langchain", marker = "extra == 'tests'", specifier = ">=1.0.0" },
     { name = "lazify", specifier = ">=0.4.0,<0.5.0" },
     { name = "llama-index", marker = "extra == 'tests'", specifier = ">=0.13.0,<1.0.0" },
@@ -1529,6 +1533,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/cd/c4/0e5636363151a2a1795e0a77617168b9ca438e1748ec05fc9b5687f93d64/httpx2_jsfetch-1.0.tar.gz", hash = "sha256:70a0e3eabfef7cce5ad9c629f7d01ca05e418f586646f4ddf14782e4c1454c60", size = 6872, upload-time = "2026-08-07T00:13:07.492Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9b/43/832f631d32e4f1211caa2ba368317739fe71f0b8530e4c9d15dc454bac2a/httpx2_jsfetch-1.0-py3-none-any.whl", hash = "sha256:cb916b707601e69a07721aabc8f3f6659be3a6893bc1ff5c6f9e02241df2da32", size = 6382, upload-time = "2026-08-07T00:13:06.567Z" },
+]
+
+[[package]]
+name = "httpx2-respx"
+version = "1.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fd/ac/852e2f3c12b71c18fe32abdd0ca943a6321f00d73b3310ae9e2d1ea3303c/httpx2_respx-1.2.1.tar.gz", hash = "sha256:1a66ca15ea6ba7bc88949ab3ab3e5b1e5ccf63c85b454725bd46b259dc473540", size = 30885, upload-time = "2026-12-10T14:03:10.064Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7f/83/f738fb016f0a5c59a47f98d3959cd877f6eb0be8328005d5ad9ab616515a/httpx2_respx-1.2.1-py3-none-any.whl", hash = "sha256:50c3d713daad0de748e04c49d9fc704ac8d5a08a2e0294b6edb671ef4d33e88e", size = 27978, upload-time = "2026-12-10T14:03:08.89Z" },
 ]
 
 [[package]]

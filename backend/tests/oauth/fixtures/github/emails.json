@@ -1,0 +1,14 @@
+[
+  {
+    "email": "alice@example.com",
+    "primary": true,
+    "verified": true,
+    "visibility": "public"
+  },
+  {
+    "email": "alice+other@example.com",
+    "primary": false,
+    "verified": true,
+    "visibility": null
+  }
+]

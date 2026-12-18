@@ -1,0 +1,9 @@
+{
+  "sub": "00000000-0000-0000-0000-000000000000",
+  "email_verified": true,
+  "name": "Alice Example",
+  "preferred_username": "alice",
+  "given_name": "Alice",
+  "family_name": "Example",
+  "email": "alice@example.com"
+}

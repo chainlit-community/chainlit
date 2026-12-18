@@ -1,0 +1,12 @@
+{
+  "sub": "00u1a2b3c4d5e6f7g8h9",
+  "name": "Alice Example",
+  "locale": "en-US",
+  "email": "alice@example.com",
+  "preferred_username": "alice",
+  "given_name": "Alice",
+  "family_name": "Example",
+  "zoneinfo": "America/Los_Angeles",
+  "updated_at": 1700000000,
+  "email_verified": true
+}

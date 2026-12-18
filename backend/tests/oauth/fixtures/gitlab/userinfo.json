@@ -1,0 +1,11 @@
+{
+  "sub": "1234567",
+  "sub_legacy": "1234567",
+  "name": "Alice Example",
+  "nickname": "alice",
+  "preferred_username": "alice",
+  "email": "alice@example.com",
+  "email_verified": true,
+  "profile": "https://gitlab.example.com/alice",
+  "picture": "https://secure.gravatar.com/avatar/0000000000000000000000000000000"
+}
