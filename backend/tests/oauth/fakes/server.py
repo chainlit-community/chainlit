@@ -133,6 +133,10 @@ class FakeAuthorizationServer:
 
         # Error-injection switches (set by a test before the login runs).
         self.token_error: Optional[str] = None  # "4xx" | "5xx" | "timeout"
+        # A 200 response that omits `access_token` entirely -- distinct
+        # from `token_error`, which models a transport-level failure
+        # instead.
+        self.token_omit_access_token: bool = False
         self.userinfo_error: Optional[str] = None  # "401" | "5xx"
         self.issue_refresh_token: bool = True
         # Azure Graph photo: a minimal (SOI+EOI only) placeholder JPEG by
@@ -404,6 +408,8 @@ class FakeAuthorizationServer:
             "token_type": "Bearer",
             "expires_in": 3600,
         }
+        if self.token_omit_access_token:
+            del body["access_token"]
         if refresh_token:
             body["refresh_token"] = refresh_token
         if issued.wants_id_token():
@@ -464,6 +470,8 @@ class FakeAuthorizationServer:
             "token_type": "bearer",
             "scope": "user:email",
         }
+        if self.token_omit_access_token:
+            del github_body["access_token"]
         if issued.wants_id_token():
             github_body["id_token"] = self._mint_backchannel_id_token(
                 issued, access_token

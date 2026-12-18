@@ -192,6 +192,25 @@ def test_token_endpoint_error_redirects_oauthSignin(spec, error_mode, oauth_harn
 
 
 @pytest.mark.parametrize("spec", ALL_SPECS, ids=lambda s: s.id)
+def test_token_response_missing_access_token_redirects_oauthSignin(spec, oauth_harness):
+    """A token endpoint response that omits `access_token` entirely is a
+    malformed response, distinct from a transport-level failure (see
+    test_token_endpoint_error_redirects_oauthSignin)."""
+
+    harness = oauth_harness(spec)
+    harness.fake.token_omit_access_token = True
+
+    result = drive_login(
+        harness.client, spec, harness.fake, callback_calls=harness.callback_calls
+    )
+
+    assert_login_failed(
+        result.callback_response, expected_status=_expected_failure_status(spec)
+    )
+    assert harness.fake.token_requests
+
+
+@pytest.mark.parametrize("spec", ALL_SPECS, ids=lambda s: s.id)
 @pytest.mark.parametrize("error_mode", ["401", "5xx"])
 def test_userinfo_failure_redirects_oauthSignin(spec, error_mode, oauth_harness):
     harness = oauth_harness(spec)

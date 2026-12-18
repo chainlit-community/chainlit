@@ -11,6 +11,8 @@ import json
 
 import pytest
 
+from chainlit.user import User
+
 from .fakes.providers import (
     ALL_SPECS,
     AUTH0,
@@ -37,6 +39,7 @@ def _login(spec, oauth_harness, **kwargs):
         harness.client, spec, harness.fake, callback_calls=harness.callback_calls
     )
     assert_login_succeeded(result)
+    assert isinstance(result.callback_calls[0]["default_user"], User)
     return result
 
 

@@ -67,6 +67,8 @@ def test_hybrid_authorize_requires_form_post(oauth_harness):
     authorize = parse_authorize_redirect(response.headers["location"])
 
     assert authorize.params["response_mode"] in AZURE_AD_HYBRID.allowed_response_modes
+    # OIDC Core 1.0 section 3.3.2.11 requires a nonce for `code id_token`.
+    assert authorize.params.get("nonce")
 
 
 def test_cognito_authorize_path_matches_its_discovery_document(oauth_harness):
@@ -82,16 +84,17 @@ def test_cognito_authorize_path_matches_its_discovery_document(oauth_harness):
 
 
 @pytest.mark.parametrize("spec", ALL_SPECS, ids=lambda s: s.id)
-def test_prompt_passthrough(spec, oauth_harness):
+@pytest.mark.parametrize("prompt_value", ["consent", "select_account"])
+def test_prompt_passthrough(spec, prompt_value, oauth_harness):
     # get_prompt() is read once, when the provider is constructed (the
     # same reload oauth_harness triggers), not per-request -- so this goes
     # through the harness's own env_overrides, same as a provider's
     # required env, rather than a separate ambient setenv.
-    harness = oauth_harness(spec, env_overrides={"OAUTH_PROMPT": "consent"})
+    harness = oauth_harness(spec, env_overrides={"OAUTH_PROMPT": prompt_value})
 
     response = harness.client.get(f"/auth/oauth/{spec.id}", follow_redirects=False)
     authorize = parse_authorize_redirect(response.headers["location"])
-    assert authorize.params["prompt"] == "consent"
+    assert authorize.params["prompt"] == prompt_value
 
 
 @pytest.mark.parametrize("spec", ALL_SPECS, ids=lambda s: s.id)
@@ -107,6 +110,18 @@ def test_provider_specific_prompt_overrides_global(spec, oauth_harness):
     response = harness.client.get(f"/auth/oauth/{spec.id}", follow_redirects=False)
     authorize = parse_authorize_redirect(response.headers["location"])
     assert authorize.params["prompt"] == "select_account"
+
+
+@pytest.mark.parametrize("spec", ALL_SPECS, ids=lambda s: s.id)
+@pytest.mark.parametrize("prompt_value", ["consent", "select_account"])
+def test_provider_specific_prompt_without_a_global_prompt(
+    spec, prompt_value, oauth_harness
+):
+    harness = oauth_harness(spec, env_overrides={spec.prompt_env_var(): prompt_value})
+
+    response = harness.client.get(f"/auth/oauth/{spec.id}", follow_redirects=False)
+    authorize = parse_authorize_redirect(response.headers["location"])
+    assert authorize.params["prompt"] == prompt_value
 
 
 @pytest.mark.parametrize("spec", ALL_SPECS, ids=lambda s: s.id)

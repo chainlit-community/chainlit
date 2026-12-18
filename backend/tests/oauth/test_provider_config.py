@@ -32,6 +32,7 @@ from .fakes.providers import (
     AZURE_AD_HYBRID,
     GENERIC,
     GITHUB,
+    GITLAB,
     GOOGLE,
     KEYCLOAK,
     OKTA,
@@ -187,6 +188,29 @@ def test_github_enterprise_urls_and_emails_endpoint(oauth_harness):
     assert emails_request.method == "GET"
 
 
+@pytest.mark.parametrize("spec", [AUTH0, GITLAB], ids=lambda s: s.id)
+def test_domain_env_var_trailing_slash_is_stripped(spec, oauth_harness):
+    """A `_DOMAIN` env var with a trailing slash must still resolve to the
+    provider's documented URLs -- checked by driving a full login, which
+    only succeeds if the authorize/token/userinfo URLs the app builds
+    match the ones this harness's fake registers from the same (stripped)
+    domain.
+    """
+
+    domain_key = next(k for k in spec.required_env if k.endswith("_DOMAIN"))
+    harness = oauth_harness(
+        spec, env_overrides={domain_key: spec.required_env[domain_key] + "/"}
+    )
+
+    result = drive_login(
+        harness.client, spec, harness.fake, callback_calls=harness.callback_calls
+    )
+
+    assert result.authorize.host == spec.authorize_host
+    assert result.authorize.path in spec.authorize_paths
+    assert_login_succeeded(result)
+
+
 def test_auth0_original_domain_used_for_userinfo(oauth_harness):
     harness = oauth_harness(
         AUTH0,
@@ -215,6 +239,20 @@ def test_cognito_scope_override_is_sent(oauth_harness):
     assert result.authorize.scopes == set(
         AWS_COGNITO.optional_env["OAUTH_COGNITO_SCOPE"].split()
     )
+    assert_login_succeeded(result)
+
+
+def test_cognito_scope_override_can_drop_a_default_scope(oauth_harness):
+    """The override replaces the default scope set outright; it isn't
+    merged with it."""
+
+    harness = oauth_harness(
+        AWS_COGNITO, env_overrides={"OAUTH_COGNITO_SCOPE": "openid email phone"}
+    )
+    result = drive_login(
+        harness.client, AWS_COGNITO, harness.fake, callback_calls=harness.callback_calls
+    )
+    assert result.authorize.scopes == {"openid", "email", "phone"}
     assert_login_succeeded(result)
 
 
