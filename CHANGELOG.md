@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.
 
+### Security
+
+- **Breaking:** `cl.File` and `cl.Pdf` elements whose `url` isn't `http:`, `https:` or `blob:` (for example a `javascript:` or `data:` URL) are no longer linked or embedded. File elements show a plain attachment label, and PDF elements now show the same plain attachment label instead of a preview (including `data:application/pdf` previews, which previously worked). `javascript:` URLs no longer execute in the app origin. Pass the file with `path=` or `content=`, or serve it over http(s).
+
 ## [3.1.0] - 2026-12-09
 
 3.1.0 is a security release: everyone running Chainlit should upgrade. Changes that may need action are marked **Breaking:**; the upgrade guide (https://github.com/chainlit-community/chainlit/blob/3.1.0/docs/releases/3.1.0.md) explains what to do for each. Some advisories are still waiting for a CVE ID. Rather than hold back the fixes, we are releasing now, and we will add the IDs here once they are assigned.

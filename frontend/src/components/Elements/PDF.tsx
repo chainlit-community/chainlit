@@ -1,3 +1,4 @@
+import { getSafeElementUrl } from '@/lib/safeElementUrl';
 import {
   ChevronLeft,
   ChevronRight,
@@ -14,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { toast } from 'sonner';
 
+import { Attachment } from '@/components/chat/MessageComposer/Attachment';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -269,15 +271,21 @@ const PDFElement = ({ element }: Props) => {
     return () => observer.disconnect();
   }, []);
 
-  if (!element.url) {
-    return null;
+  const safeUrl = getSafeElementUrl(element.url);
+
+  if (!safeUrl) {
+    return (
+      <span className={`${element.display}-pdf`}>
+        <Attachment name={element.name} mime={element.mime} />
+      </span>
+    );
   }
 
   // A standalone page or sidebar display
   if (element.display === 'side' || element.display === 'page') {
     return (
       <PDFViewer
-        url={element.url}
+        url={safeUrl}
         name={element.name}
         startPage={element.page}
         className={`${element.display}-pdf w-full h-[80vh] flex-1`}
@@ -308,7 +316,7 @@ const PDFElement = ({ element }: Props) => {
 
         <div className="flex flex-col items-center justify-center pointer-events-none">
           <Document
-            file={element.url}
+            file={safeUrl}
             loading={
               <div className="text-xs text-muted-foreground">
                 Loading preview...
@@ -353,7 +361,7 @@ const PDFElement = ({ element }: Props) => {
             </div>
             <div className="flex-1 w-full bg-background rounded-lg overflow-hidden flex flex-col">
               <PDFViewer
-                url={element.url}
+                url={safeUrl}
                 name={element.name}
                 startPage={element.page}
                 persistentToolbar
