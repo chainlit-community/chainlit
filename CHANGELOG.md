@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.
+
 ### Security
 
 - **Breaking:** `POST /project/threads` now returns a 422 when `pagination.first` is not between 1 and 1000. The web app is not affected. Custom clients that request more should fetch the threads in pages, passing `pageInfo.endCursor` as the next `cursor`. In Python, `Pagination(first=...)` must now be at least 1.
