@@ -61,8 +61,8 @@ from chainlit.file_serving import served_mime_type
 from chainlit.logger import logger
 from chainlit.markdown import get_markdown_str
 from chainlit.oauth_providers import get_oauth_provider
-from chainlit.origin_guard import _csrf_guard
 from chainlit.secret import random_secret
+from chainlit.security.csrf import CrossOriginProtectionMiddleware
 from chainlit.session import (
     McpSession,
     WebsocketSession,
@@ -267,12 +267,10 @@ class SafariWebSocketsCompatibleGZipMiddleware(GZipMiddleware):
 
 
 app.add_middleware(SafariWebSocketsCompatibleGZipMiddleware)
+app.add_middleware(CrossOriginProtectionMiddleware)
 
 # config.run.root_path is only set when started with --root-path. Not on submounts.
-# Every state-changing route on this router requires a trusted browser
-# Origin (webhooks/callbacks exempt inside the guard); GET routes and
-# header-less API clients are unaffected.
-router = APIRouter(prefix=config.run.root_path, dependencies=[Depends(_csrf_guard)])
+router = APIRouter(prefix=config.run.root_path)
 
 
 @router.get("/public/{filename:path}")

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
-- **Breaking:** state-changing HTTP requests that carry a cross-origin `Origin` header are now rejected with 403, including file upload and element/thread mutations. Requests without an `Origin` header (API clients) are unaffected, webhook and OAuth-callback endpoints are exempt, and explicit `allow_origins` entries remain trusted (a `*` wildcard no longer bypasses the check). Cross-origin frontends should configure the expected origin (`CHAINLIT_URL` or `allow_origins`). Origin comparison normalizes default ports, so `https://app.example:443` in `CHAINLIT_URL` matches the browser's `https://app.example` Origin. `POST /set-session-cookie` now rejects invalid session ids with 400.
+- **Breaking:** state-changing HTTP requests are now checked by an ASGI origin-protection middleware before the request body is parsed: requests whose `Sec-Fetch-Site` header is present but is not `same-origin` or `none`, or (when `Sec-Fetch-Site` is absent) whose `Origin` host/port differs from `Host`, are rejected with 403. Scheme is ignored so requests behind a TLS-terminating proxy pass; requests with neither header (API clients) and webhook/OAuth-callback endpoints are exempt. Cross-origin frontends such as Copilot must list their exact origin in `allow_origins`; `CHAINLIT_URL` is not used for that and a `*` wildcard does not bypass the check. `POST /set-session-cookie` now rejects invalid session ids with 400.
 
 ## [3.1.0] - 2026-12-09
 
