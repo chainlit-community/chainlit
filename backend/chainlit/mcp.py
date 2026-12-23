@@ -365,6 +365,12 @@ McpHttpClientFactory = Callable[..., httpx.AsyncClient]
 _MCP_CONNECT_TIMEOUT_STDIO = 120.0  # npx -y can cold-download on first run
 _MCP_CONNECT_TIMEOUT_HTTP = 30.0
 
+# Temporary workaround so a server that never answers tools/list cannot hang
+# the connect request: the MCP v1 SDK does not bound listing. Once we move to
+# MCP v2 we can drop this and use the SDK's own helpers instead:
+# https://github.com/modelcontextprotocol/python-sdk/pull/3156
+_MCP_LIST_TOOLS_TIMEOUT = 30.0
+
 
 def make_mcp_http_client_factory(
     check_destination: Callable[[str], None],

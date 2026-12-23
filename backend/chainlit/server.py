@@ -1506,6 +1506,7 @@ async def connect_mcp(
     from chainlit.mcp import (
         _MCP_CONNECT_TIMEOUT_HTTP,
         _MCP_CONNECT_TIMEOUT_STDIO,
+        _MCP_LIST_TOOLS_TIMEOUT,
         HttpMcpConnection,
         McpConnection,
         McpDestinationError,
@@ -1934,7 +1935,15 @@ async def connect_mcp(
                 "Error closing old MCP session %s", payload.name, exc_info=True
             )
 
-    tool_list = await mcp_client_session.list_tools()
+    # Temporary workaround: MCP v1 has no per-request timeout for tool
+    # listing. Remove this once we are on MCP v2 and can use the SDK's own
+    # helpers (https://github.com/modelcontextprotocol/python-sdk/pull/3156).
+    try:
+        async with asyncio.timeout(_MCP_LIST_TOOLS_TIMEOUT):
+            tools = (await mcp_client_session.list_tools()).tools
+    except TimeoutError:
+        logger.warning("Listing tools of MCP server %r timed out", mcp_connection.name)
+        tools = []
 
     # `type` (named servers) vs `clientType` (user-provided) — IMcp in
     # libs/react-client/src/types/mcp.ts declares both as optional, not
@@ -1942,7 +1951,7 @@ async def connect_mcp(
     # as null.
     mcp_payload: Dict[str, object] = {
         "name": mcp_connection.name,
-        "tools": [{"name": t.name} for t in tool_list.tools],
+        "tools": [{"name": t.name} for t in tools],
         "isUserProvided": is_user_provided,
         # Only echo url/headers back for user-provided servers — the client
         # already sent those. For named servers they come from the
