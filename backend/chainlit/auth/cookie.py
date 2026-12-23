@@ -1,6 +1,6 @@
 import hmac
-import ipaddress
 import os
+import urllib.parse
 from typing import Any, Literal, Optional, cast
 
 from fastapi import Request, Response
@@ -27,30 +27,31 @@ assert _cookie_samesite in [
 )
 
 
-def _get_cookie_secure() -> bool:
-    """Resolve the Secure flag; SameSite=None always requires it.
+def _cookie_secure_mode() -> Literal["true", "false", "auto"]:
+    """Resolve CHAINLIT_COOKIE_SECURE to true / false / auto (default auto).
 
-    CHAINLIT_COOKIE_SECURE=true forces Secure on HTTPS deployments. The flag is
-    opt-in because Secure cookies are dropped by browsers on plain HTTP. Leave
-    it unset for HTTP deployments; CHAINLIT_COOKIE_SAMESITE=none still forces
-    Secure on its own because browsers reject SameSite=None without it.
+    Empty values are treated as unset (common when Docker Compose passes an
+    unset variable as an empty string). Auto turns Secure on when HTTPS is
+    detected; explicit true/false wins except SameSite=None always requires
+    Secure.
     """
     raw = os.environ.get("CHAINLIT_COOKIE_SECURE")
-    if raw is None:
-        return _cookie_samesite == "none"
+    if raw is None or not raw.strip():
+        return "auto"
 
     value = raw.strip().lower()
     if value in ("true", "1"):
-        return True
+        return "true"
     if value in ("false", "0"):
-        return _cookie_samesite == "none"
+        return "false"
+    if value == "auto":
+        return "auto"
 
     raise ValueError(
-        "Invalid value for CHAINLIT_COOKIE_SECURE. Must be 'true', '1', 'false' or '0'."
+        "Invalid value for CHAINLIT_COOKIE_SECURE. Must be 'true', '1', 'false', '0' or 'auto'."
     )
 
 
-_cookie_secure = _get_cookie_secure()
 if _cookie_root_path := os.environ.get("CHAINLIT_ROOT_PATH", None):
     _cookie_path = _cookie_root_path
 else:
@@ -150,71 +151,48 @@ def get_token_from_cookies(cookies: dict[str, str]) -> Optional[str]:
     return _get_chunked_cookie(cookies, _auth_cookie_name)
 
 
-def _secure_for_request(request: Request) -> bool:
-    """Mark the auth cookie Secure whenever the app is served over HTTPS.
+def _origin_is_https_for_host(request: Request) -> bool:
+    origin = request.headers.get("origin")
+    host = request.headers.get("host")
+    if not origin or not host:
+        return False
+    try:
+        parsed_origin = urllib.parse.urlsplit(origin)
+        parsed_host = urllib.parse.urlsplit(f"//{host}")
+    except ValueError:
+        return False
+    if parsed_origin.scheme.lower() != "https":
+        return False
+    origin_host = (parsed_origin.hostname or "").lower()
+    request_host = (parsed_host.hostname or "").lower()
+    return bool(origin_host) and origin_host == request_host
 
-    CHAINLIT_COOKIE_SECURE still forces or disables the flag. Auto-detection
-    covers the common direct-HTTPS and CHAINLIT_URL deployments without
-    breaking plain-HTTP development, where a Secure cookie would be dropped.
+
+def _secure_for_request(request: Request) -> bool:
+    """Resolve the Secure flag for the auth and OAuth-state cookies.
+
+    SameSite=None always requires Secure. Otherwise CHAINLIT_COOKIE_SECURE
+    wins: true forces it, false disables it (opt-out for plain-HTTP
+    deployments), and auto (default) sets it when HTTPS is detected from the
+    ASGI scheme, an https CHAINLIT_URL, X-Forwarded-Proto: https, or an
+    https Origin whose host matches the request Host.
     """
-    if _cookie_secure:
+    if _cookie_samesite == "none":
         return True
+    mode = _cookie_secure_mode()
+    if mode == "true":
+        return True
+    if mode == "false":
+        return False
     if request.url.scheme == "https":
         return True
     chainlit_url = os.environ.get("CHAINLIT_URL")
-    return bool(chainlit_url and chainlit_url.lower().startswith("https://"))
-
-
-def _is_loopback_client(request: Request) -> bool:
-    host = request.client.host if request.client else None
-    if not host:
-        return False
-    if host.lower() == "localhost":
+    if chainlit_url and chainlit_url.lower().startswith("https://"):
         return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _session_cookie_samesite(request: Request) -> Literal["lax", "strict", "none"]:
-    """SameSite value for the ``X-Chainlit-Session-id`` sticky cookie.
-
-    The sticky cookie lets a load balancer pin a browser to the process
-    holding its ``WebsocketSession``, including copilot/custom clients on
-    another site, so it must not silently inherit the auth cookie's ``lax``
-    default: before the cookie hardening it was ``SameSite=None`` for
-    non-local clients. An explicitly configured ``CHAINLIT_COOKIE_SAMESITE``
-    wins; otherwise non-local and HTTPS-detected requests keep ``none`` and
-    only plain-HTTP loopback development gets ``lax``.
-    """
-    if "CHAINLIT_COOKIE_SAMESITE" in os.environ:
-        return _cookie_samesite
-    if _is_loopback_client(request) and not _secure_for_request(request):
-        return "lax"
-    return "none"
-
-
-def _session_cookie_secure(
-    request: Request, samesite: Literal["lax", "strict", "none"]
-) -> bool:
-    """Secure flag for the sticky session cookie.
-
-    ``SameSite=None`` always requires ``Secure``. An explicit
-    ``CHAINLIT_COOKIE_SECURE=false`` is honoured otherwise. When TLS
-    terminates at a non-loopback proxy the ASGI scheme stays ``http`` and
-    neither ``CHAINLIT_URL`` nor ``CHAINLIT_COOKIE_SECURE`` may be set; the
-    pre-hardening behaviour marked every non-local response ``Secure``, so
-    that fallback is preserved to keep the session id off cleartext.
-    """
-    if samesite == "none":
+    forwarded_proto = request.headers.get("x-forwarded-proto")
+    if forwarded_proto and forwarded_proto.split(",", 1)[0].strip().lower() == "https":
         return True
-    raw = os.environ.get("CHAINLIT_COOKIE_SECURE")
-    if raw is not None and raw.strip().lower() in ("false", "0"):
-        return False
-    if _cookie_secure or _secure_for_request(request):
-        return True
-    return not _is_loopback_client(request)
+    return _origin_is_https_for_host(request)
 
 
 def set_auth_cookie(request: Request, response: Response, token: str):
@@ -300,18 +278,18 @@ def _delete_legacy_auth_cookies(request: Request, response: Response):
             response.delete_cookie(
                 key=k,
                 path=_legacy_cookie_path,
-                secure=_cookie_secure,
+                secure=_secure_for_request(request),
                 samesite=_cookie_samesite,
             )
 
 
-def set_oauth_state_cookie(response: Response, token: str):
+def set_oauth_state_cookie(request: Request, response: Response, token: str):
     response.set_cookie(
         _state_cookie_name,
         token,
         httponly=True,
         samesite=_cookie_samesite,
-        secure=_cookie_secure,
+        secure=_secure_for_request(request),
         max_age=_state_cookie_lifetime,
     )
 
@@ -329,6 +307,11 @@ def validate_oauth_state_cookie(request: Request, state: str):
         raise Exception("oauth state does not correspond")
 
 
-def clear_oauth_state_cookie(response: Response):
+def clear_oauth_state_cookie(request: Request, response: Response):
     """Oauth complete, delete state token."""
-    response.delete_cookie(_state_cookie_name)  # Do we set path here?
+    response.delete_cookie(
+        _state_cookie_name,
+        secure=_secure_for_request(request),
+        httponly=True,
+        samesite=_cookie_samesite,
+    )

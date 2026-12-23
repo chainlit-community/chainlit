@@ -36,8 +36,6 @@ from watchfiles import awatch
 
 from chainlit.auth import create_jwt, decode_jwt, get_configuration, get_current_user
 from chainlit.auth.cookie import (
-    _session_cookie_samesite,
-    _session_cookie_secure,
     clear_auth_cookie,
     clear_oauth_state_cookie,
     set_auth_cookie,
@@ -651,7 +649,7 @@ async def oauth_login(provider_id: str, request: Request):
         url=f"{provider.authorize_url}?{params}",
     )
 
-    set_oauth_state_cookie(response, random)
+    set_oauth_state_cookie(request, response, random)
 
     return response
 
@@ -710,7 +708,7 @@ async def oauth_callback(
 
     response = await _authenticate_user(request, user, redirect_to_callback=True)
 
-    clear_oauth_state_cookie(response)
+    clear_oauth_state_cookie(request, response)
 
     return response
 
@@ -769,7 +767,7 @@ async def oauth_azure_hf_callback(
 
     response = await _authenticate_user(request, user, redirect_to_callback=True)
 
-    clear_oauth_state_cookie(response)
+    clear_oauth_state_cookie(request, response)
 
     return response
 
@@ -793,15 +791,15 @@ async def set_session_cookie(request: Request, response: Response):
     body = await request.json()
     session_id = body.get("session_id")
 
-    samesite = _session_cookie_samesite(request)
+    is_local = request.client and request.client.host in ["127.0.0.1", "localhost"]
 
     response.set_cookie(
         key="X-Chainlit-Session-id",
         value=session_id,
         path="/",
         httponly=True,
-        secure=_session_cookie_secure(request, samesite),
-        samesite=samesite,
+        secure=not is_local,
+        samesite="lax" if is_local else "none",
     )
 
     return {"message": "Session cookie set"}
