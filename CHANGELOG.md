@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.
+
 ### Security
 
 - **Breaking:** `cl.File` and `cl.Pdf` elements whose `url` isn't `http:`, `https:` or `blob:` (for example a `javascript:` or `data:` URL) are no longer linked or embedded. File elements show a plain attachment label, and PDF elements now show the same plain attachment label instead of a preview (including `data:application/pdf` previews, which previously worked). `javascript:` URLs no longer execute in the app origin. Pass the file with `path=` or `content=`, or serve it over http(s).
