@@ -1,5 +1,3 @@
-import json
-
 from chainlit.utils import check_module_version
 
 if not check_module_version("langflow", "0.1.4"):
@@ -9,14 +7,20 @@ if not check_module_version("langflow", "0.1.4"):
 
 from typing import Dict, Optional, Union
 
-from chainlit.url_fetch import fetch_url_bytes
+import httpx
+
+_LANGFLOW_SCHEMA_TIMEOUT = 30.0
 
 
 async def load_flow(schema: Union[Dict, str], tweaks: Optional[Dict] = None):
     from langflow import load_flow_from_json
 
     if isinstance(schema, str):
-        schema = json.loads(await fetch_url_bytes(schema))
+        async with httpx.AsyncClient() as client:
+            response = await client.get(schema, timeout=_LANGFLOW_SCHEMA_TIMEOUT)
+            if response.status_code != 200:
+                raise ValueError(f"Error: {response.text}")
+            schema = response.json()
 
     flow = load_flow_from_json(flow=schema, tweaks=tweaks)
 

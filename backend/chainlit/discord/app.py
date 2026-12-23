@@ -21,6 +21,7 @@ from chainlit.element import Element, ElementDict
 from chainlit.emitter import BaseChainlitEmitter
 from chainlit.logger import logger
 from chainlit.message import Message, StepDict
+from chainlit.security.public_fetch import PublicFetchError, fetch_public_url
 from chainlit.types import Feedback
 from chainlit.user import PersistedUser, User
 from chainlit.user_session import user_session
@@ -73,11 +74,13 @@ class DiscordEmitter(BaseChainlitEmitter):
             file = str(persisted_file["path"])
             mime = element_dict.get("mime")
         elif file_url := element_dict.get("url"):
-            async with httpx.AsyncClient() as client:
-                response = await client.get(file_url)
-                if response.status_code == 200:
-                    file = BytesIO(response.content)
-                    mime = filetype.guess_mime(file)
+            try:
+                file_bytes = await fetch_public_url(file_url)
+            except PublicFetchError as exc:
+                logger.warning("Discord: could not fetch element URL: %s", exc)
+            else:
+                file = BytesIO(file_bytes)
+                mime = filetype.guess_mime(file)
 
         if not file:
             return

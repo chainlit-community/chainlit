@@ -18,6 +18,7 @@ from chainlit.data.storage_clients.base import BaseStorageClient
 from chainlit.data.utils import queue_until_user_message, upload_element_file
 from chainlit.element import ElementDict
 from chainlit.logger import logger
+from chainlit.security.public_fetch import fetch_public_url
 from chainlit.step import StepDict
 from chainlit.types import (
     Feedback,
@@ -27,7 +28,6 @@ from chainlit.types import (
     ThreadDict,
     ThreadFilter,
 )
-from chainlit.url_fetch import fetch_url_bytes
 from chainlit.user import PersistedUser, User
 
 if TYPE_CHECKING:
@@ -252,7 +252,7 @@ class DynamoDBDataLayer(BaseDataLayer):
 
         elif element.url:
             _logger.debug("DynamoDB: create_element http %s", element.url)
-            content = await fetch_url_bytes(element.url)
+            content = await fetch_public_url(element.url)
 
         else:
             raise ValueError("Element url, path or content must be provided")

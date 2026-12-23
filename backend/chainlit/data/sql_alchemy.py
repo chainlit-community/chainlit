@@ -16,6 +16,7 @@ from chainlit.data.storage_clients.base import BaseStorageClient
 from chainlit.data.utils import queue_until_user_message, upload_element_file
 from chainlit.element import ElementDict
 from chainlit.logger import logger
+from chainlit.security.public_fetch import fetch_public_url
 from chainlit.step import StepDict
 from chainlit.types import (
     Feedback,
@@ -26,7 +27,6 @@ from chainlit.types import (
     ThreadDict,
     ThreadFilter,
 )
-from chainlit.url_fetch import fetch_url_bytes
 from chainlit.user import PersistedUser, User
 
 if TYPE_CHECKING:
@@ -613,7 +613,7 @@ class SQLAlchemyDataLayer(BaseDataLayer):
             async with aiofiles.open(element.path, "rb") as f:
                 content = await f.read()
         elif element.url:
-            content = await fetch_url_bytes(element.url)
+            content = await fetch_public_url(element.url)
         elif element.content:
             content = element.content
         else:
