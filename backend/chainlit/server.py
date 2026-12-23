@@ -60,7 +60,6 @@ from chainlit.data.acl import is_thread_author
 from chainlit.file_serving import served_mime_type
 from chainlit.logger import logger
 from chainlit.markdown import get_markdown_str
-from chainlit.mcp_protocol import list_tools_bounded
 from chainlit.oauth_providers import get_oauth_provider
 from chainlit.secret import random_secret
 from chainlit.session import (
@@ -1507,6 +1506,7 @@ async def connect_mcp(
     from chainlit.mcp import (
         _MCP_CONNECT_TIMEOUT_HTTP,
         _MCP_CONNECT_TIMEOUT_STDIO,
+        _MCP_LIST_TOOLS_TIMEOUT,
         HttpMcpConnection,
         McpConnection,
         McpDestinationError,
@@ -1935,7 +1935,15 @@ async def connect_mcp(
                 "Error closing old MCP session %s", payload.name, exc_info=True
             )
 
-    tools = await list_tools_bounded(mcp_client_session, mcp_connection.name)
+    # Temporary workaround: MCP v1 has no per-request timeout for tool
+    # listing. Remove this once we are on MCP v2 and can use the SDK's own
+    # helpers (https://github.com/modelcontextprotocol/python-sdk/pull/3156).
+    try:
+        async with asyncio.timeout(_MCP_LIST_TOOLS_TIMEOUT):
+            tools = (await mcp_client_session.list_tools()).tools
+    except TimeoutError:
+        logger.warning("Listing tools of MCP server %r timed out", mcp_connection.name)
+        tools = []
 
     # `type` (named servers) vs `clientType` (user-provided) — IMcp in
     # libs/react-client/src/types/mcp.ts declares both as optional, not

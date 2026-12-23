@@ -1161,7 +1161,7 @@ def mock_mcp_transport(monkeypatch: pytest.MonkeyPatch):
         async def initialize(self):
             return None
 
-        async def list_tools(self, params=None):
+        async def list_tools(self):
             return await fake_list_tools()
 
     # What the transports were actually handed. Without this a test can only
@@ -1227,6 +1227,37 @@ class TestConnectMcpEndpoint:
         assert data["mcp"]["isUserProvided"] is False
         assert data["mcp"]["url"] is None
         assert data["mcp"]["headers"] is None
+
+    def test_tool_listing_timeout_returns_empty_tools(
+        self,
+        test_client: TestClient,
+        test_config,
+        mcp_session_get_by_id_patched: Mock,
+        mock_get_current_user: Mock,
+        mock_mcp_transport,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        import chainlit.mcp as mcp_module
+        from chainlit.config import SseMcpServer
+
+        async def never_answers(self):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(mcp_module, "_MCP_LIST_TOOLS_TIMEOUT", 0.05)
+        monkeypatch.setattr(mock_mcp_transport, "list_tools", never_answers)
+        mock_get_current_user.return_value = None
+        test_config.features.mcp.enabled = True
+        test_config.features.mcp.servers = [
+            SseMcpServer(type="sse", name="slow", url="https://mcp.example.com/sse")
+        ]
+
+        response = test_client.post(
+            "/mcp",
+            json={"sessionId": mcp_session_get_by_id_patched.id, "name": "slow"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["mcp"]["tools"] == []
 
     def test_unknown_named_server_returns_400(
         self,
@@ -2145,7 +2176,7 @@ class TestConnectMcpConnectTimeout:
             async def initialize(self):
                 await asyncio.Event().wait()  # never resolves
 
-            async def list_tools(self, params=None):
+            async def list_tools(self):
                 return SimpleNamespace(tools=[])  # pragma: no cover - unreachable
 
         return fake_sse_client, HangingInitializeClientSession
@@ -2648,7 +2679,7 @@ class TestConnectMcpStdioEnv:
             async def initialize(self):
                 return None
 
-            async def list_tools(self, params=None):
+            async def list_tools(self):
                 return SimpleNamespace(tools=[])
 
         @asynccontextmanager

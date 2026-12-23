@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
-- Connecting an MCP server now bounds tool listing (30 second budget, at most 100 pages and 1000 tools, following the SDK's `nextCursor` pagination); a server that times out connects with an empty tool list instead of hanging the request.
+- Connecting an MCP server now bounds the initial tool listing to 30 seconds; a server that never answers `tools/list` connects with an empty tool list instead of hanging the request.
 
 ## [3.1.0] - 2026-12-09
 
