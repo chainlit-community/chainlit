@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.
 
+### Security
+
+- **Breaking:** raw HTML allowed by `unsafe_allow_html` (Markdown messages, custom readme and chat profile descriptions) is now sanitized with `rehype-sanitize`. `<script>` and `<style>` tags, `<iframe>`, `<form>`, `<button>`, `<object>`, `<embed>`, `<svg>` and other non-allowlisted tags are removed with their contents; event handlers and unsafe URL schemes (`javascript:`, `data:`, `vbscript:`, `file:` and others outside the safe list) are stripped; and inline styles are limited to `color`, `background-color`, `text-align` and `font`/`font-family`/`font-size`/`font-style`/`font-variant`/`font-weight`. Images whose source is removed no longer render. Embedded videos or maps that relied on raw iframes/objects should use a custom element or a link, and custom HTML should stick to allowlisted tags, classes and safe inline styles.
+
 ## [3.1.0] - 2026-12-09
 
 3.1.0 is a security release: everyone running Chainlit should upgrade. Changes that may need action are marked **Breaking:**; the upgrade guide (https://github.com/chainlit-community/chainlit/blob/3.1.0/docs/releases/3.1.0.md) explains what to do for each. Some advisories are still waiting for a CVE ID. Rather than hold back the fixes, we are releasing now, and we will add the IDs here once they are assigned.
