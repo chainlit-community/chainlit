@@ -470,8 +470,13 @@ class Step:
         if not self.parent_id:
             if parent_step:
                 self.parent_id = parent_step.id
-        local_steps.set(previous_steps + [self])
-        await self.send()
+        token = local_steps.set(previous_steps + [self])
+        try:
+            await self.send()
+        except BaseException:
+            # A failed or cancelled __aenter__ is never followed by __aexit__.
+            local_steps.reset(token)
+            raise
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):

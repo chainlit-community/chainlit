@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.
+
 ### Security
 
 - **Breaking:** state-changing HTTP requests are now checked by an ASGI origin-protection middleware before the request body is parsed: requests whose `Sec-Fetch-Site` header is present but is not `same-origin` or `none`, or (when `Sec-Fetch-Site` is absent) whose `Origin` host/port differs from `Host`, are rejected with 403. Scheme is ignored so requests behind a TLS-terminating proxy pass; requests with neither header (API clients) and webhook/OAuth-callback endpoints are exempt. Cross-origin frontends such as Copilot must list their exact origin in `allow_origins`; `CHAINLIT_URL` is not used for that and a `*` wildcard does not bypass the check. `POST /set-session-cookie` now rejects invalid session ids with 400.
