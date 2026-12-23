@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.
+
 ### Security
 
 - Connecting an MCP server now bounds the initial tool listing to 30 seconds; a server that never answers `tools/list` connects with an empty tool list instead of hanging the request.
