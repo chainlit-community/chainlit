@@ -2,8 +2,19 @@ import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { type ChainlitAPI, ChainlitContext } from '@chainlit/react-client';
+import type * as ReactClientModule from '@chainlit/react-client';
 
 import { Markdown } from '@/components/Markdown';
+
+vi.mock('@chainlit/react-client', async () => {
+  const actual = await vi.importActual<typeof ReactClientModule>(
+    '@chainlit/react-client'
+  );
+  return {
+    ...actual,
+    useConfig: () => ({ config: { ui: {} } })
+  };
+});
 
 vi.mock('@/components/i18n/Translator', () => ({
   default: () => null,
@@ -14,137 +25,103 @@ const apiClient = {
   buildEndpoint: (path: string) => `http://localhost:8000${path}`
 } as unknown as ChainlitAPI;
 
-function renderRaw(payload: string) {
+function renderMarkdown(
+  payload: string,
+  props: { allowHtml?: boolean; latex?: boolean } = {}
+) {
   return render(
     <ChainlitContext.Provider value={apiClient}>
-      <Markdown allowHtml>{payload}</Markdown>
+      <Markdown allowHtml={props.allowHtml ?? true} latex={props.latex}>
+        {payload}
+      </Markdown>
     </ChainlitContext.Provider>
   );
 }
 
-describe('raw Markdown HTML style sanitizer', () => {
-  it('removes style tags and imported stylesheets', () => {
-    const { container } = renderRaw(
-      '<style>@import url("https://attacker.invalid/stole.css");</style><p>safe</p>'
+const tag = (inner: string) =>
+  `${String.fromCharCode(60)}${inner}${String.fromCharCode(62)}`;
+const anchor = (href: string, text: string) =>
+  tag(`a href="${href}"`) + text + tag('/a');
+
+describe('raw Markdown HTML sanitizer (rehype-sanitize)', () => {
+  it('removes script and style tags with their contents', () => {
+    const { container } = renderMarkdown(
+      '<style>@import url("https://attacker.invalid/x.css");</style><script>window.xss = 1</script><p>safe</p>'
     );
 
-    expect(container.querySelector('style')).toBeNull();
+    expect(container.querySelector('style, script')).toBeNull();
     expect(container.innerHTML).not.toContain('@import');
     expect(container.innerHTML).not.toContain('attacker.invalid');
+    expect(container.innerHTML).not.toContain('window.xss');
     expect(container.textContent).toContain('safe');
   });
 
-  it('removes global overlay CSS', () => {
-    const { container } = renderRaw(
-      '<style>body::after { content: ""; position: fixed; inset: 0; background: black; }</style><p>safe</p>'
-    );
+  it.each([
+    '<iframe src="https://example.com/embed">frame text</iframe>',
+    '<form action="/x"><button>Submit</button><input name="x" /></form>',
+    '<object data="https://example.com/x">object text</object>',
+    '<embed src="https://example.com/x" />',
+    '<svg><text>svg text</text></svg>'
+  ])('removes active container and its contents: %s', (payload) => {
+    const { container } = renderMarkdown(`${payload}<p>safe</p>`);
 
-    expect(container.querySelector('style')).toBeNull();
-    expect(container.innerHTML).not.toContain('body::after');
-    expect(container.innerHTML).not.toContain('position: fixed');
-    expect(container.innerHTML).not.toContain('inset: 0');
-  });
-
-  it('removes style tags nested inside SVG', () => {
-    const { container } = renderRaw(
-      '<svg><style>@import url("https://attacker.invalid/svg.css");</style><text>safe</text></svg>'
-    );
-
-    expect(container.querySelector('style')).toBeNull();
-    expect(container.innerHTML).not.toContain('@import');
-    expect(container.innerHTML).not.toContain('attacker.invalid');
-    expect(container.querySelector('svg')?.textContent).toContain('safe');
-  });
-
-  it('preserves inline style attributes and safe formatting', () => {
-    const { container } = renderRaw(
-      '<p style="color: red">safe <strong>bold</strong> and <em>emphasis</em></p>'
-    );
-
+    expect(container.textContent).toContain('safe');
+    expect(container.textContent).not.toContain('frame text');
+    expect(container.textContent).not.toContain('Submit');
+    expect(container.textContent).not.toContain('object text');
+    expect(container.textContent).not.toContain('svg text');
     expect(
-      container.querySelector('[role="article"]')?.getAttribute('style')
-    ).toBe('color: red;');
+      container.querySelector('iframe, form, button, object, embed, svg, style')
+    ).toBeNull();
+  });
+
+  it('preserves safe inline styles and formatting', () => {
+    const { container } = renderMarkdown(
+      '<p style="color: red; background-color: yellow; text-align: center; font-weight: bold; font-family: Arial">safe <strong>bold</strong> and <em>emphasis</em> —</p>'
+    );
+
+    const article = container.querySelector<HTMLElement>('[role="article"]');
+    expect(article?.style.color).toBe('red');
+    expect(article?.style.backgroundColor).toBe('yellow');
+    expect(article?.style.textAlign).toBe('center');
+    expect(article?.style.fontWeight).toBe('bold');
     expect(container.querySelector('.font-bold')?.textContent).toBe('bold');
     expect(container.querySelector('.italic')?.textContent).toBe('emphasis');
   });
 
   it.each([
-    '<set attributeName="href" to="javascript:window.__auditXss=1"/>',
-    '<animate attributeName="href" values="javascript:window.__auditXss=1"/>',
-    '<animateMotion attributeName="href" to="javascript:window.__auditXss=1"/>',
-    '<animateTransform attributeName="href" to="javascript:window.__auditXss=1"/>'
-  ])('removes SVG mutation elements: %s', (mutation) => {
-    const { container } = renderRaw(
-      `<svg><a href="#safe" target="_blank">${mutation}<text>click</text></a></svg>`
-    );
+    'position:fixed;inset:0;z-index:99999;background:#fff',
+    'posi/**/tion:fixed',
+    'background-image:url(https://attacker.invalid/x.png);color:red',
+    'color:expression(alert(1))'
+  ])('removes unsafe inline style attribute: %s', (style) => {
+    const { container } = renderMarkdown(`<p style="${style}">safe</p>`);
 
-    expect(
-      container.querySelector('set,animate,animateMotion,animateTransform')
-    ).toBeNull();
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('#safe');
-    expect(container.querySelector('svg')?.textContent).toContain('click');
+    const article = container.querySelector<HTMLElement>('[role="article"]');
+    const styleValue = article?.getAttribute('style') ?? '';
+    expect(styleValue).not.toContain('fixed');
+    expect(styleValue).not.toContain('inset');
+    expect(styleValue).not.toContain('z-index');
+    expect(styleValue).not.toContain('attacker.invalid');
+    expect(styleValue).not.toContain('expression');
   });
 
-  it('removes javascript: URLs in SVG xlink:href', () => {
-    const { container } = renderRaw(
-      '<svg><a xlink:href="javascript:window.__auditXss=1"><text>click</text></a></svg>'
-    );
+  it.each([
+    'javascript:alert(1)',
+    'java\tscript:alert(1)',
+    'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==',
+    'vbscript:msgbox(1)',
+    'file:///etc/passwd'
+  ])('strips unsafe link scheme %s', (url) => {
+    const { container } = renderMarkdown(anchor(url, 'click'));
 
-    const anchor = container.querySelector('svg a');
-    expect(anchor?.getAttribute('xlink:href')).toBeNull();
-    expect(anchor?.getAttribute('href')).toBeNull();
-    expect(container.querySelector('svg')?.textContent).toContain('click');
+    const link = container.querySelector('a');
+    expect(link?.getAttribute('href')).toBeNull();
+    expect(container.textContent).toContain('click');
   });
 
-  it('strips overlay positioning from style attributes', () => {
-    const { container } = renderRaw(
-      '<p style="position:fixed;inset:0;z-index:99999;background:#fff">safe</p>'
-    );
-
-    const style =
-      container.querySelector('[role="article"]')?.getAttribute('style') ?? '';
-    expect(style).not.toContain('fixed');
-    expect(style).not.toContain('inset');
-    expect(style).not.toContain('z-index');
-    expect(style).toContain('background:');
-  });
-
-  it('strips url() references from style attributes but keeps inert styles', () => {
-    const { container } = renderRaw(
-      '<p style="background-image:url(https://attacker.invalid/x.png);color:red">safe</p>'
-    );
-
-    const style =
-      container.querySelector('[role="article"]')?.getAttribute('style') ?? '';
-    expect(style).not.toContain('attacker.invalid');
-    expect(style).toContain('color: red');
-  });
-
-  // Built via char codes so this file needs no literal tag brackets in strings.
-  const tag = (inner: string) =>
-    `${String.fromCharCode(60)}${inner}${String.fromCharCode(62)}`;
-  const anchor = (href: string, text: string) =>
-    tag(`a href="${href}"`) + text + tag('/a');
-
-  it('removes data: HTML and SVG hrefs, not only data:text/html', () => {
-    const { container } = renderRaw(
-      anchor(
-        'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==',
-        'html'
-      ) + anchor('data:image/svg+xml,%3Csvg%3E', 'svg')
-    );
-
-    const anchors = container.querySelectorAll('a');
-    expect(anchors.length).toBe(2);
-    anchors.forEach((a) => {
-      expect(a.getAttribute('href')).toBeNull();
-    });
-    expect(container.textContent).toContain('html');
-    expect(container.textContent).toContain('svg');
-  });
-
-  it('keeps ordinary links', () => {
-    const { container } = renderRaw(
+  it('keeps ordinary links and adds rel=noopener noreferrer', () => {
+    const { container } = renderMarkdown(
       anchor('https://example.com/page', 'link') +
         anchor('mailto:user@example.com', 'mail') +
         anchor('/project/file/abc', 'relative')
@@ -154,20 +131,87 @@ describe('raw Markdown HTML style sanitizer', () => {
     expect(anchors[0]?.getAttribute('href')).toBe('https://example.com/page');
     expect(anchors[1]?.getAttribute('href')).toBe('mailto:user@example.com');
     expect(anchors[2]?.getAttribute('href')).toBe('/project/file/abc');
-  });
-
-  it('removes non-allowlisted schemes', () => {
-    const { container } = renderRaw(
-      anchor('vbscript:msgbox(1)', 'v') + anchor('file:///etc/passwd', 'f')
-    );
-
-    container.querySelectorAll('a').forEach((a) => {
-      expect(a.getAttribute('href')).toBeNull();
+    anchors.forEach((link) => {
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     });
   });
 
+  it('preserves GFM task-list checkboxes with HTML enabled', () => {
+    const { container } = renderMarkdown('- [x] done\n- [ ] pending');
+
+    const inputs = container.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]'
+    );
+    expect(inputs.length).toBe(2);
+    expect(inputs[0].checked).toBe(true);
+    expect(inputs[0].disabled).toBe(true);
+    expect(inputs[1].checked).toBe(false);
+    expect(inputs[1].disabled).toBe(true);
+  });
+
+  it('runs rehype-katex after sanitization so LaTeX markup survives', () => {
+    const { container } = renderMarkdown(
+      'Inline $x^2$ math\n\n$$\n\\frac{1}{2}\n$$',
+      { latex: true }
+    );
+
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThan(0);
+    expect(container.querySelector('.katex-display')).not.toBeNull();
+  });
+
+  it.each(['::: warning\nAlert body\n:::', ':::warning\nAlert body\n:::'])(
+    'keeps ::: alert syntax rendering: %s',
+    (payload) => {
+      const { container } = renderMarkdown(payload);
+
+      expect(container.textContent).toContain('Alert body');
+      expect(container.textContent).toContain('alerts.warning');
+    }
+  );
+
+  it('keeps GFM footnotes with matching id and href targets', () => {
+    const { container } = renderMarkdown(
+      'Footnote reference[^1].\n\n[^1]: Footnote body'
+    );
+
+    expect(container.querySelector('section[data-footnotes]')).not.toBeNull();
+    expect(container.textContent).toContain('Footnote body');
+    const backref = container.querySelector<HTMLAnchorElement>(
+      'a[data-footnote-backref]'
+    );
+    expect(backref).not.toBeNull();
+    const href = backref?.getAttribute('href') ?? '';
+    expect(href.startsWith('#')).toBe(true);
+    expect(container.querySelector(`[id="${href.slice(1)}"]`)).not.toBeNull();
+  });
+
+  it('keeps the streaming cursor marker with HTML enabled', () => {
+    const { container } = renderMarkdown('hello\u200B');
+
+    expect(container.querySelector('.loading-cursor')).not.toBeNull();
+  });
+
+  it('allows raw video tags and their attributes', () => {
+    const { container } = renderMarkdown(
+      '<video src="https://example.com/v.mp4" poster="https://example.com/p.jpg" controls></video>'
+    );
+
+    const video = container.querySelector('video');
+    expect(video?.getAttribute('src')).toBe('https://example.com/v.mp4');
+    expect(video?.getAttribute('poster')).toBe('https://example.com/p.jpg');
+  });
+
+  it('removes unsafe video sources', () => {
+    const { container } = renderMarkdown(
+      '<video src="javascript:alert(1)"></video>'
+    );
+
+    expect(container.querySelector('video')?.getAttribute('src')).toBeNull();
+  });
+
   it('removes images whose src is sanitized away instead of crashing', () => {
-    const { container } = renderRaw(
+    const { container } = renderMarkdown(
       tag('img src="data:image/svg+xml,%3Csvg%3E"') +
         tag('img src="javascript:alert(1)"') +
         tag('img src="https://example.com/ok.png"')
@@ -179,8 +223,8 @@ describe('raw Markdown HTML style sanitizer', () => {
   });
 
   it('renders markdown images with a rejected scheme without crashing', () => {
-    const { container } = renderRaw(
-      '![alt](data:text/html;base64,PHNjcmlwdD4='
+    const { container } = renderMarkdown(
+      '![alt](data:text/html;base64,PHNjcmlwdD4=)'
     );
 
     expect(container.querySelector('img')).toBeNull();

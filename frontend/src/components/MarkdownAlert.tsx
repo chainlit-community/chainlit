@@ -310,7 +310,22 @@ const AlertComponent = ({
 // MarkdownAlert plugin
 export const MarkdownAlert = () => {
   return (tree: any) => {
-    visit(tree, 'text', (node) => {
+    visit(tree, (node) => {
+      // remark-directive parses `:::warning\n...\n:::` (without a space)
+      // into a containerDirective before this transformer runs.
+      if (node.type === 'containerDirective') {
+        node.data = node.data || {};
+        node.data.hName = 'Alert';
+        node.data.hProperties = {
+          variant: normalizeAlertType(node.name)
+        };
+        return;
+      }
+
+      if (node.type !== 'text') {
+        return;
+      }
+
       const regex = /^:::\s*([\w-]+)\n([\s\S]*?)\n:::/i;
       const match = node.value.match(regex);
 

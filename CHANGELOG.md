@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
-- **Breaking:** raw HTML allowed in Markdown (`unsafe_allow_html`) is now sanitized: script/style content, executable URLs in `href`/`src`/`xlink:href`, and positioning-overlay style declarations are removed, along with images whose source is sanitized away. Apps that relied on raw HTML of those kinds in messages must use inert markup instead.
+- **Breaking:** raw HTML allowed by `unsafe_allow_html` (Markdown messages, custom readme and chat profile descriptions) is now sanitized with `rehype-sanitize`. `<script>` and `<style>` tags, `<iframe>`, `<form>`, `<button>`, `<object>`, `<embed>`, `<svg>` and other non-allowlisted tags are removed with their contents; event handlers and unsafe URL schemes (`javascript:`, `data:`, `vbscript:`, `file:` and others outside the safe list) are stripped; and inline styles are limited to `color`, `background-color`, `text-align` and `font`/`font-family`/`font-size`/`font-style`/`font-variant`/`font-weight`. Images whose source is removed no longer render. Embedded videos or maps that relied on raw iframes/objects should use a custom element or a link, and custom HTML should stick to allowlisted tags, classes and safe inline styles.
 
 ## [3.1.0] - 2026-12-09
 
