@@ -52,8 +52,14 @@ class ThreadDict(TypedDict):
 
 
 class Pagination(BaseModel):
-    first: int = Field(ge=1, le=1000)
+    first: int = Field(ge=1)
     cursor: Optional[str] = None
+
+
+class ThreadsRequestPagination(Pagination):
+    """Pagination bounds for the web `/project/threads` endpoint."""
+
+    first: int = Field(ge=1, le=1000)
 
 
 class ThreadFilter(BaseModel):
@@ -236,7 +242,7 @@ class DeleteFeedbackRequest(BaseModel):
 
 
 class GetThreadsRequest(BaseModel):
-    pagination: Pagination
+    pagination: ThreadsRequestPagination
     filter: ThreadFilter
 
 
