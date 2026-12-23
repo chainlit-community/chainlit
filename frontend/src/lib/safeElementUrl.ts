@@ -3,14 +3,14 @@
  * (or a same-tab blob). `javascript:`, `data:`, `vbscript:` and friends are
  * refused so a hostile element degrades to a non-link instead of executing
  * script in the app origin when clicked. Relative URLs resolve against the
- * app origin and are allowed.
+ * document base URI and are allowed.
  */
 export const getSafeElementUrl = (url?: string | null): string | null => {
-  if (!url) return null;
+  if (typeof url !== 'string' || !url) return null;
 
   let parsed: URL;
   try {
-    parsed = new URL(url, window.location.origin);
+    parsed = new URL(url, document.baseURI);
   } catch {
     return null;
   }

@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { toast } from 'sonner';
 
+import { Attachment } from '@/components/chat/MessageComposer/Attachment';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -273,7 +274,11 @@ const PDFElement = ({ element }: Props) => {
   const safeUrl = getSafeElementUrl(element.url);
 
   if (!safeUrl) {
-    return null;
+    return (
+      <span className={`${element.display}-pdf`}>
+        <Attachment name={element.name} mime={element.mime} />
+      </span>
+    );
   }
 
   // A standalone page or sidebar display

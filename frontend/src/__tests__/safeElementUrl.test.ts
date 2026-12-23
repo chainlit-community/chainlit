@@ -1,7 +1,11 @@
 import { getSafeElementUrl } from '@/lib/safeElementUrl';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 describe('getSafeElementUrl', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it.each([
     'https://cdn.example/file.pdf',
     'http://cdn.example/file.pdf',
@@ -26,5 +30,26 @@ describe('getSafeElementUrl', () => {
   it('refuses missing urls', () => {
     expect(getSafeElementUrl(undefined)).toBeNull();
     expect(getSafeElementUrl(null)).toBeNull();
+  });
+
+  it('refuses non-string values such as react-pdf objects', () => {
+    expect(
+      getSafeElementUrl({
+        url: 'data:application/pdf;base64,JVBERi0xLjQ='
+      } as unknown as string)
+    ).toBeNull();
+    expect(getSafeElementUrl(42 as unknown as string)).toBeNull();
+  });
+
+  it('uses document.baseURI rather than window.location.origin', () => {
+    // In an about:blank iframe window.location.origin is the string "null";
+    // absolute URLs must still resolve and remain usable.
+    vi.stubGlobal('window', {
+      location: { origin: 'null' }
+    });
+
+    expect(getSafeElementUrl('https://cdn.example/file.pdf')).toBe(
+      'https://cdn.example/file.pdf'
+    );
   });
 });
