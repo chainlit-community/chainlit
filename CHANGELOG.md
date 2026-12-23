@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.
+
 ### Security
 
 - **Breaking:** element URLs fetched while persisting an element (SQLAlchemy and DynamoDB data layers) or forwarding an inline element (Slack and Discord integrations) now go through the SSRF-safe `chainlit.security.public_fetch.fetch_public_url`: only `http(s)` URLs resolving to public addresses are fetched, redirects are re-validated (at most 3, with credentials and cookies dropped on cross-origin redirects), proxy environment variables are ignored, and fetches time out after 30 seconds / 50 MiB by default. Apps that fetch element URLs on private networks must set `CHAINLIT_URL_FETCH_ALLOW_PRIVATE=true` (or `1`), which still blocks link-local, multicast and unspecified addresses; URLs containing credentials are rejected unless `CHAINLIT_URL_FETCH_ALLOW_USERINFO=true` (or `1`). The limits can be tuned with `CHAINLIT_URL_FETCH_TIMEOUT` and `CHAINLIT_URL_FETCH_MAX_BYTES`. Langflow schema URLs keep using httpx with a 30-second timeout.
