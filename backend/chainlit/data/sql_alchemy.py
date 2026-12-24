@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import aiofiles
-import aiohttp
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
@@ -17,6 +16,7 @@ from chainlit.data.storage_clients.base import BaseStorageClient
 from chainlit.data.utils import queue_until_user_message, upload_element_file
 from chainlit.element import ElementDict
 from chainlit.logger import logger
+from chainlit.security.public_fetch import fetch_public_url
 from chainlit.step import StepDict
 from chainlit.types import (
     Feedback,
@@ -613,12 +613,7 @@ class SQLAlchemyDataLayer(BaseDataLayer):
             async with aiofiles.open(element.path, "rb") as f:
                 content = await f.read()
         elif element.url:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(element.url) as response:
-                    if response.status == 200:
-                        content = await response.read()
-                    else:
-                        content = None
+            content = await fetch_public_url(element.url)
         elif element.content:
             content = element.content
         else:

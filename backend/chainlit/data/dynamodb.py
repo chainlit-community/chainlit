@@ -9,7 +9,6 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union, cast
 
 import aiofiles
-import aiohttp
 import boto3  # type: ignore
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 
@@ -19,6 +18,7 @@ from chainlit.data.storage_clients.base import BaseStorageClient
 from chainlit.data.utils import queue_until_user_message, upload_element_file
 from chainlit.element import ElementDict
 from chainlit.logger import logger
+from chainlit.security.public_fetch import fetch_public_url
 from chainlit.step import StepDict
 from chainlit.types import (
     Feedback,
@@ -252,14 +252,7 @@ class DynamoDBDataLayer(BaseDataLayer):
 
         elif element.url:
             _logger.debug("DynamoDB: create_element http %s", element.url)
-            async with aiohttp.ClientSession() as session:
-                async with session.get(element.url) as response:
-                    if response.status == 200:
-                        content = await response.read()
-                    else:
-                        raise ValueError(
-                            f"Failed to read content from {element.url} status {response.status}",
-                        )
+            content = await fetch_public_url(element.url)
 
         else:
             raise ValueError("Element url, path or content must be provided")

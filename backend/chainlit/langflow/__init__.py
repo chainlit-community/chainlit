@@ -9,13 +9,15 @@ from typing import Dict, Optional, Union
 
 import httpx
 
+_LANGFLOW_SCHEMA_TIMEOUT = 30.0
+
 
 async def load_flow(schema: Union[Dict, str], tweaks: Optional[Dict] = None):
     from langflow import load_flow_from_json
 
     if isinstance(schema, str):
         async with httpx.AsyncClient() as client:
-            response = await client.get(schema)
+            response = await client.get(schema, timeout=_LANGFLOW_SCHEMA_TIMEOUT)
             if response.status_code != 200:
                 raise ValueError(f"Error: {response.text}")
             schema = response.json()

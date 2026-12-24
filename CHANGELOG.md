@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - When starting an async step fails or is cancelled, subsequent steps now appear under their original parent instead of the failed step.
 
+### Security
+
+- **Breaking:** element URLs fetched while persisting an element (SQLAlchemy and DynamoDB data layers) or forwarding an inline element (Slack and Discord integrations) now go through the SSRF-safe `chainlit.security.public_fetch.fetch_public_url`: only `http(s)` URLs resolving to public addresses are fetched, redirects are re-validated (at most 3, with credentials and cookies dropped on cross-origin redirects), proxy environment variables are ignored, and fetches time out after 30 seconds / 50 MiB by default. No configuration change is needed for public `http(s)` URLs. Apps that fetch element URLs on private networks, including Slack/Discord attachments served from an internal host, must set `CHAINLIT_URL_FETCH_ALLOW_PRIVATE=true` (or `1`), which still blocks link-local, multicast and unspecified addresses; URLs containing credentials are rejected unless `CHAINLIT_URL_FETCH_ALLOW_USERINFO=true` (or `1`). Outbound proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) are ignored for these fetches: deployments that relied on them must give the app direct egress. The limits can be tuned with `CHAINLIT_URL_FETCH_TIMEOUT` and `CHAINLIT_URL_FETCH_MAX_BYTES`; configured CA bundles (`SSL_CERT_FILE`/`SSL_CERT_DIR`) are still honored. Langflow schema URLs keep using httpx with a 30-second timeout.
+
 ## [3.1.0] - 2026-12-09
 
 3.1.0 is a security release: everyone running Chainlit should upgrade. Changes that may need action are marked **Breaking:**; the upgrade guide (https://github.com/chainlit-community/chainlit/blob/3.1.0/docs/releases/3.1.0.md) explains what to do for each. Some advisories are still waiting for a CVE ID. Rather than hold back the fixes, we are releasing now, and we will add the IDs here once they are assigned.
