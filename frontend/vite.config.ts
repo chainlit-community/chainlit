@@ -17,6 +17,10 @@ export default defineConfig({
         changeOrigin: false,
         ws: true,
         rewrite: (path) => path.replace(/^\/api/, '')
+      },
+      '/auth/oauth': {
+        target: 'http://localhost:8000',
+        changeOrigin: false
       }
     }
   },
