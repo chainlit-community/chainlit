@@ -4,8 +4,10 @@ import asyncio
 import datetime
 import http.server
 import ipaddress
+import shutil
 import socket
 import ssl
+import subprocess
 import threading
 import time
 from contextlib import contextmanager
@@ -519,6 +521,20 @@ def _write_self_signed_cert(tmp_path: Path, hostname: str) -> Tuple[Path, Path]:
     return cert_path, key_path
 
 
+def _write_hashed_cert_dir(tmp_path: Path, cert_path: Path) -> Path:
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip("openssl is required for SSL_CERT_DIR test")
+    cert_dir = tmp_path / "ca-cert-dir"
+    cert_dir.mkdir()
+    subject_hash = subprocess.check_output(
+        [openssl, "x509", "-in", str(cert_path), "-noout", "-subject_hash"],
+        text=True,
+    ).strip()
+    (cert_dir / f"{subject_hash}.0").write_bytes(cert_path.read_bytes())
+    return cert_dir
+
+
 async def test_public_fetch_preserves_host_and_tls_sni_while_pinning_ip(
     monkeypatch, tmp_path
 ):
@@ -628,6 +644,104 @@ async def test_public_fetch_honors_ssl_cert_file_while_ignoring_proxies(
 
     assert result == b"ca-ok"
     assert connect_calls == [("93.184.216.34", port)]
+
+
+async def test_public_fetch_honors_ssl_cert_dir_while_ignoring_proxies(
+    monkeypatch, tmp_path
+):
+    pytest.importorskip("cryptography")
+    hostname = "public.test"
+    cert_path, key_path = _write_self_signed_cert(tmp_path, hostname)
+    cert_dir = _write_hashed_cert_dir(tmp_path, cert_path)
+
+    install_dns(monkeypatch, {hostname: ["93.184.216.34"]})
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("SSL_CERT_DIR", str(cert_dir))
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+
+    connect_calls = []
+
+    class RedirectBackend(RecordingBackend):
+        async def connect_tcp(
+            self,
+            host,
+            port,
+            timeout=None,
+            local_address=None,
+            socket_options=None,
+        ):
+            connect_calls.append((host, port))
+            return await self._inner.connect_tcp(
+                "127.0.0.1",
+                port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+    monkeypatch.setattr(public_fetch, "_new_network_backend", RedirectBackend)
+
+    server_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ssl.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+
+    def callback(path, headers):
+        return 200, [], b"cert-dir-ok"
+
+    with local_http_server(callback, ssl_context=server_ssl) as (_base_url, server):
+        port = server.server_address[1]
+        result = await public_fetch.fetch_public_url(
+            f"https://{hostname}:{port}/ca-dir"
+        )
+
+    assert result == b"cert-dir-ok"
+    assert connect_calls == [("93.184.216.34", port)]
+
+
+async def test_all_validated_addresses_hanging_times_out_and_cancels_attempts(
+    monkeypatch,
+):
+    install_dns(
+        monkeypatch,
+        {"hang.test": ["93.184.216.34", "127.0.0.1"]},
+    )
+    monkeypatch.setenv("CHAINLIT_URL_FETCH_ALLOW_PRIVATE", "1")
+    monkeypatch.setattr(public_fetch, "_CONNECT_STAGGER_SECONDS", 0.05)
+
+    class HangingBackend(RecordingBackend):
+        def __init__(self):
+            super().__init__()
+            self.cancelled = 0
+
+        async def connect_tcp(
+            self,
+            host,
+            port,
+            timeout=None,
+            local_address=None,
+            socket_options=None,
+        ):
+            self.connect_calls.append((host, port))
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
+
+    backend = HangingBackend()
+    monkeypatch.setattr(public_fetch, "_new_network_backend", lambda: backend)
+
+    start = time.monotonic()
+    with pytest.raises(public_fetch.PublicFetchTimeoutError):
+        await public_fetch.fetch_public_url("http://hang.test:43123/file", timeout=0.2)
+    elapsed = time.monotonic() - start
+
+    assert elapsed < 1.0
+    assert backend.connect_calls == [
+        ("93.184.216.34", 43123),
+        ("127.0.0.1", 43123),
+    ]
+    assert backend.cancelled == 2
 
 
 async def test_connect_timeout_on_first_address_falls_back_to_next(monkeypatch):
