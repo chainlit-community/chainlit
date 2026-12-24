@@ -19,9 +19,22 @@ reuseable_oauth = OAuth2PasswordBearerWithCookie(tokenUrl="/login", auto_error=F
 
 
 def ensure_jwt_secret():
-    if require_login() and get_jwt_secret() is None:
+    """Require a JWT secret of at least 32 characters when login is on.
+
+    HS256 tokens are only as strong as this secret: anyone holding a token
+    (any logged-in user) can brute-force a short one offline and forge
+    sessions as any user. ``chainlit create-secret`` generates 64 chars.
+    """
+    if not require_login():
+        return
+    secret = get_jwt_secret()
+    if secret is None:
         raise ValueError(
             "You must provide a JWT secret in the environment to use authentication. Run `chainlit create-secret` to generate one."
+        )
+    if len(secret) < 32:
+        raise ValueError(
+            "CHAINLIT_AUTH_SECRET (the JWT secret) must be at least 32 characters. Run `chainlit create-secret` to generate a strong one."
         )
 
 
