@@ -1,5 +1,6 @@
 """Tests for chainlit.security.public_fetch."""
 
+import asyncio
 import datetime
 import http.server
 import ipaddress
@@ -32,6 +33,8 @@ def clear_public_fetch_environment(monkeypatch):
         "http_proxy",
         "https_proxy",
         "all_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -576,3 +579,148 @@ async def test_public_fetch_preserves_host_and_tls_sni_while_pinning_ip(
     assert connect_calls == [("93.184.216.34", port)]
     assert seen_sni == [hostname]
     assert server.requests[0]["headers"]["host"] == f"{hostname}:{port}"
+
+
+async def test_public_fetch_honors_ssl_cert_file_while_ignoring_proxies(
+    monkeypatch, tmp_path
+):
+    pytest.importorskip("cryptography")
+    hostname = "public.test"
+    cert_path, key_path = _write_self_signed_cert(tmp_path, hostname)
+
+    install_dns(monkeypatch, {hostname: ["93.184.216.34"]})
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert_path))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+
+    connect_calls = []
+
+    class RedirectBackend(RecordingBackend):
+        async def connect_tcp(
+            self,
+            host,
+            port,
+            timeout=None,
+            local_address=None,
+            socket_options=None,
+        ):
+            connect_calls.append((host, port))
+            return await self._inner.connect_tcp(
+                "127.0.0.1",
+                port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+    monkeypatch.setattr(public_fetch, "_new_network_backend", RedirectBackend)
+
+    server_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ssl.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+
+    def callback(path, headers):
+        return 200, [], b"ca-ok"
+
+    with local_http_server(callback, ssl_context=server_ssl) as (_base_url, server):
+        port = server.server_address[1]
+        result = await public_fetch.fetch_public_url(f"https://{hostname}:{port}/ca")
+
+    assert result == b"ca-ok"
+    assert connect_calls == [("93.184.216.34", port)]
+
+
+async def test_connect_timeout_on_first_address_falls_back_to_next(monkeypatch):
+    install_dns(
+        monkeypatch,
+        {"fallback.test": ["93.184.216.34", "127.0.0.1"]},
+    )
+    monkeypatch.setenv("CHAINLIT_URL_FETCH_ALLOW_PRIVATE", "1")
+
+    class TimeoutFirstBackend(RecordingBackend):
+        async def connect_tcp(
+            self,
+            host,
+            port,
+            timeout=None,
+            local_address=None,
+            socket_options=None,
+        ):
+            self.connect_calls.append((host, port))
+            if host == "93.184.216.34":
+                raise httpcore.ConnectTimeout("first address timed out")
+            return await self._inner.connect_tcp(
+                host,
+                port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+    backend = TimeoutFirstBackend()
+    monkeypatch.setattr(public_fetch, "_new_network_backend", lambda: backend)
+
+    def callback(path, headers):
+        return 200, [], b"fallback-ok"
+
+    with local_http_server(callback) as (_base_url, server):
+        port = server.server_address[1]
+        result = await public_fetch.fetch_public_url(
+            f"http://fallback.test:{port}/file"
+        )
+
+    assert result == b"fallback-ok"
+    assert backend.connect_calls == [
+        ("93.184.216.34", port),
+        ("127.0.0.1", port),
+    ]
+
+
+async def test_hanging_first_address_does_not_exhaust_timeout(monkeypatch):
+    install_dns(
+        monkeypatch,
+        {"happy.test": ["93.184.216.34", "127.0.0.1"]},
+    )
+    monkeypatch.setenv("CHAINLIT_URL_FETCH_ALLOW_PRIVATE", "1")
+    monkeypatch.setattr(public_fetch, "_CONNECT_STAGGER_SECONDS", 0.05)
+
+    class HangingFirstBackend(RecordingBackend):
+        async def connect_tcp(
+            self,
+            host,
+            port,
+            timeout=None,
+            local_address=None,
+            socket_options=None,
+        ):
+            self.connect_calls.append((host, port))
+            if host == "93.184.216.34":
+                await asyncio.sleep(30)
+            return await self._inner.connect_tcp(
+                host,
+                port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+    backend = HangingFirstBackend()
+    monkeypatch.setattr(public_fetch, "_new_network_backend", lambda: backend)
+
+    def callback(path, headers):
+        return 200, [], b"happy-ok"
+
+    with local_http_server(callback) as (_base_url, server):
+        port = server.server_address[1]
+        start = time.monotonic()
+        result = await public_fetch.fetch_public_url(
+            f"http://happy.test:{port}/file", timeout=2.0
+        )
+        elapsed = time.monotonic() - start
+
+    assert result == b"happy-ok"
+    assert elapsed < 1.0
+    assert backend.connect_calls == [
+        ("93.184.216.34", port),
+        ("127.0.0.1", port),
+    ]

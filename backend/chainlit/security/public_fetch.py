@@ -19,7 +19,7 @@ import math
 import os
 import socket
 from dataclasses import dataclass
-from typing import AsyncIterable, Dict, List, Optional, Protocol, Tuple, cast
+from typing import AsyncIterable, Dict, List, Optional, Protocol, Set, Tuple, cast
 from urllib.parse import urljoin
 
 import httpcore
@@ -29,6 +29,7 @@ _DEFAULT_TIMEOUT = 30.0
 _DEFAULT_MAX_BYTES = 50 * 1024 * 1024
 _MAX_REDIRECTS = 3
 _READ_CHUNK_SIZE = 64 * 1024
+_CONNECT_STAGGER_SECONDS = 0.25
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _SITE_LOCAL_V6 = ipaddress.ip_network("fec0::/10")
 _SIX_TO_FOUR_RELAY_V4 = ipaddress.ip_network("192.88.99.0/24")
@@ -256,11 +257,24 @@ def _new_network_backend() -> httpcore.AsyncNetworkBackend:
 
 
 class _PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
-    """Connect only to a validated IP while httpcore keeps the URL hostname."""
+    """Connect only to a validated IP while httpcore keeps the URL hostname.
+
+    Attempts are staggered like Happy Eyeballs so a broken first address
+    (for example an unreachable IPv6 path on a dual-stack host) does not
+    consume the whole timeout before the next validated address is tried.
+    Only addresses validated for this hop are ever passed to the transport.
+    """
 
     def __init__(self, targets: Dict[Tuple[str, int], List[str]]):
         self._targets = targets
         self._backend = _new_network_backend()
+
+    @staticmethod
+    async def _close_stream(stream: httpcore.AsyncNetworkStream) -> None:
+        try:
+            await stream.aclose()
+        except Exception:
+            pass
 
     async def connect_tcp(
         self,
@@ -273,21 +287,108 @@ class _PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
         addresses = self._targets.get((host.lower(), port))
         if not addresses:
             raise httpcore.ConnectError("No validated address is available")
+
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout is None else loop.time() + max(timeout, 0.0)
+        pending: Set[asyncio.Task[httpcore.AsyncNetworkStream]] = set()
+        next_index = 0
+        next_launch = loop.time()
+        launch_now = True
         last_error: Optional[Exception] = None
-        for address in addresses:
-            try:
-                return await self._backend.connect_tcp(
-                    address,
-                    port,
-                    timeout=timeout,
-                    local_address=local_address,
-                    socket_options=socket_options,
+
+        def start_next() -> None:
+            nonlocal next_index, next_launch, launch_now
+            if next_index >= len(addresses):
+                return
+            remaining: Optional[float] = None
+            if deadline is not None:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return
+            address = addresses[next_index]
+            next_index += 1
+            pending.add(
+                loop.create_task(
+                    self._backend.connect_tcp(
+                        address,
+                        port,
+                        timeout=remaining,
+                        local_address=local_address,
+                        socket_options=socket_options,
+                    )
                 )
-            except (httpcore.NetworkError, OSError) as exc:
-                last_error = exc
-        if last_error is not None:
-            raise last_error
-        raise httpcore.ConnectError("No validated address is available")
+            )
+            next_launch = loop.time() + _CONNECT_STAGGER_SECONDS
+            launch_now = False
+
+        try:
+            start_next()
+            while pending or next_index < len(addresses):
+                if next_index < len(addresses) and (
+                    launch_now or loop.time() >= next_launch
+                ):
+                    start_next()
+                if not pending:
+                    if deadline is not None and loop.time() >= deadline:
+                        last_error = httpcore.ConnectTimeout("Connection timed out")
+                        break
+                    continue
+
+                wait_timeout: Optional[float] = None
+                if next_index < len(addresses):
+                    wait_timeout = max(0.0, next_launch - loop.time())
+                    if deadline is not None:
+                        wait_timeout = min(
+                            wait_timeout, max(0.0, deadline - loop.time())
+                        )
+
+                done, pending = await asyncio.wait(
+                    pending,
+                    timeout=wait_timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    if deadline is not None and loop.time() >= deadline:
+                        last_error = httpcore.ConnectTimeout("Connection timed out")
+                        break
+                    continue
+
+                streams: List[httpcore.AsyncNetworkStream] = []
+                for task in done:
+                    try:
+                        stream = task.result()
+                    except (
+                        httpcore.NetworkError,
+                        httpcore.TimeoutException,
+                        OSError,
+                    ) as exc:
+                        last_error = exc
+                        launch_now = True
+                    else:
+                        streams.append(stream)
+
+                if streams:
+                    winner = streams.pop(0)
+                    for stream in streams:
+                        await self._close_stream(stream)
+                    return winner
+
+                if not pending and next_index >= len(addresses):
+                    break
+
+            if last_error is not None:
+                raise last_error
+            raise httpcore.ConnectError("No validated address is available")
+        finally:
+            for task in pending:
+                task.cancel()
+            if pending:
+                results = await asyncio.gather(*pending, return_exceptions=True)
+                for result in results:
+                    if not isinstance(result, BaseException) and hasattr(
+                        result, "aclose"
+                    ):
+                        await self._close_stream(result)
 
     async def connect_unix_socket(
         self,
@@ -321,8 +422,11 @@ class _PinnedTransport(httpx.AsyncBaseTransport):
     """httpx transport backed by an httpcore pool using the pinned backend."""
 
     def __init__(self, targets: Dict[Tuple[str, int], List[str]]):
+        # trust_env=True here only lets httpx honor SSL_CERT_FILE/SSL_CERT_DIR
+        # (custom CA bundles). Proxy environment variables stay disabled on
+        # the AsyncClient below, so they cannot bypass the address check.
         self._pool = httpcore.AsyncConnectionPool(
-            ssl_context=httpx.create_ssl_context(trust_env=False),
+            ssl_context=httpx.create_ssl_context(trust_env=True),
             max_connections=1,
             max_keepalive_connections=0,
             http1=True,
