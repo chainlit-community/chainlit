@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
-- **Breaking:** `POST /project/threads` now returns a 422 when `pagination.first` is not between 1 and 1000. The web app is not affected. Custom clients that request more should fetch the threads in pages, passing `pageInfo.endCursor` as the next `cursor`. In Python, `Pagination(first=...)` must now be at least 1.
+- **Breaking:** `POST /project/threads` now returns a 422 when `pagination.first` is not between 1 and 1000. The web app is not affected. Custom clients that request more should fetch the threads in pages, passing `pageInfo.endCursor` as the next `cursor`. Python data-layer callers keep the previous `Pagination(first=0)` behavior and have no upper bound; negative values are rejected.
 
 ## [3.1.0] - 2026-12-09
 

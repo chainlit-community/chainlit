@@ -18,12 +18,13 @@ from chainlit.types import (
 from chainlit.user import PersistedUser
 
 
-def test_python_pagination_has_no_upper_bound():
+def test_python_pagination_accepts_zero_and_has_no_upper_bound():
+    assert Pagination(first=0).first == 0
     assert Pagination(first=1).first == 1
     assert Pagination(first=5000).first == 5000
     assert Pagination(first=2147483647).first == 2147483647
     with pytest.raises(ValidationError):
-        Pagination(first=0)
+        Pagination(first=-1)
 
 
 def test_threads_request_pagination_is_bounded():

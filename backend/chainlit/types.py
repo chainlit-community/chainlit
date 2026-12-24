@@ -52,7 +52,7 @@ class ThreadDict(TypedDict):
 
 
 class Pagination(BaseModel):
-    first: int = Field(ge=1)
+    first: int = Field(ge=0)
     cursor: Optional[str] = None
 
 
