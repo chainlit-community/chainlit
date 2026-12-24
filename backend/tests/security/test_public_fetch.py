@@ -577,6 +577,7 @@ async def test_public_fetch_preserves_host_and_tls_sni_while_pinning_ip(
 
     seen_sni: List[Optional[str]] = []
     server_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ssl.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ssl.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
 
     def record_sni(_ssl_object, server_name, _context):
@@ -633,6 +634,7 @@ async def test_public_fetch_honors_ssl_cert_file_while_ignoring_proxies(
     monkeypatch.setattr(public_fetch, "_new_network_backend", RedirectBackend)
 
     server_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ssl.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ssl.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
 
     def callback(path, headers):
@@ -683,6 +685,7 @@ async def test_public_fetch_honors_ssl_cert_dir_while_ignoring_proxies(
     monkeypatch.setattr(public_fetch, "_new_network_backend", RedirectBackend)
 
     server_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ssl.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ssl.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
 
     def callback(path, headers):
