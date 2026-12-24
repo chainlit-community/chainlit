@@ -1,7 +1,9 @@
 import os
 from typing import Optional
 
-os.environ["CHAINLIT_AUTH_SECRET"] = "cypress-test-secret-0123456789abcdef0123456789abcdef"  # nosec B105
+os.environ["CHAINLIT_AUTH_SECRET"] = (
+    "cypress-test-secret-0123456789abcdef0123456789abcdef"  # nosec B105
+)
 os.environ["OAUTH_GITHUB_CLIENT_ID"] = "fake_client_id"  # nosec B105
 os.environ["OAUTH_GITHUB_CLIENT_SECRET"] = "fake_client_secret"  # nosec B105
 
