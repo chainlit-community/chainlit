@@ -10,6 +10,16 @@ export default defineConfig({
     sourcemap: true
   },
   plugins: [react(), tsconfigPaths(), svgr()],
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8000',
+        changeOrigin: false,
+        ws: true,
+        rewrite: (path) => path.replace(/^\/api/, '')
+      }
+    }
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
