@@ -12,8 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Security
 
-- A JWT secret shorter than 32 characters with login enabled now logs a startup warning urging a stronger secret (run `chainlit create-secret`); a missing secret remains a startup error.
-- The auth and OAuth-state cookies now set `Secure` automatically when the app is served over HTTPS, `CHAINLIT_URL` is an HTTPS URL, `X-Forwarded-Proto: https` is present, or an HTTPS `Origin` matches `Host`; `SameSite=None` still forces it. Set `CHAINLIT_COOKIE_SECURE=true|false|auto` to override (default `auto`; `false` opts out on plain-HTTP deployments, empty values are treated as unset).
+- **Breaking:** a JWT secret shorter than 32 characters is now rejected at startup when login is enabled (previously only a warning). Run `chainlit create-secret` and set `CHAINLIT_AUTH_SECRET` to the generated value (64 characters); a missing secret remains a startup error.
+- **Breaking:** the auth and OAuth-state cookies now set `Secure` automatically when the app is served over HTTPS, `CHAINLIT_URL` is an HTTPS URL, `X-Forwarded-Proto: https` is present, or an HTTPS `Origin` matches `Host`; `SameSite=None` still forces it. To migrate, make sure your HTTPS reverse proxy forwards `X-Forwarded-Proto: https` or an HTTPS `Origin` matching `Host`, or set `CHAINLIT_COOKIE_SECURE=true` explicitly. Plain-HTTP deployments keep non-Secure cookies with the default `auto`; if `CHAINLIT_URL` or a proxy makes auto detection see HTTPS while the browser uses HTTP, set `CHAINLIT_COOKIE_SECURE=false` to opt out. Set `CHAINLIT_COOKIE_SECURE=true|false|auto` to override (default `auto`; empty values are treated as unset).
 
 ## [3.1.0] - 2026-12-09
 

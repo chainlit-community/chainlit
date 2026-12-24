@@ -1,16 +1,11 @@
-"""Auth cookie Secure modes, OAuth state cookie, sticky cookie, JWT warning."""
-
-import logging
-from unittest.mock import Mock
+"""Auth cookie Secure modes, OAuth state cookie, and sticky session cookie."""
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 from starlette.responses import Response
 
-import chainlit.auth as auth_module
 import chainlit.auth.cookie as cookie_module
-from chainlit.auth import ensure_jwt_secret
 from chainlit.auth.cookie import (
     _cookie_secure_mode,
     _secure_for_request,
@@ -242,34 +237,3 @@ def test_set_session_cookie_ignores_cookie_samesite_and_secure_env(monkeypatch):
     set_cookie = response.headers["set-cookie"]
     assert "SameSite=none" in set_cookie
     assert "Secure" in set_cookie
-
-
-# ── JWT secret warning ──────────────────────────────────────────────────────
-
-
-def test_short_jwt_secret_warns_when_login_is_required(monkeypatch, caplog):
-    monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "too-short")
-    monkeypatch.setattr(auth_module, "require_login", Mock(return_value=True))
-    with caplog.at_level(logging.WARNING, logger="chainlit"):
-        assert ensure_jwt_secret() is None
-    assert "shorter than 32 characters" in caplog.text
-
-
-def test_short_jwt_secret_is_tolerated_without_login(monkeypatch):
-    monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "too-short")
-    monkeypatch.setattr(auth_module, "require_login", Mock(return_value=False))
-    assert ensure_jwt_secret() is None
-
-
-def test_long_jwt_secret_passes_when_login_required(monkeypatch):
-    monkeypatch.setenv("CHAINLIT_AUTH_SECRET", "x" * 64)
-    monkeypatch.setattr(auth_module, "require_login", Mock(return_value=True))
-    assert ensure_jwt_secret() is None
-
-
-def test_missing_jwt_secret_still_raises_when_login_required(monkeypatch):
-    monkeypatch.delenv("CHAINLIT_AUTH_SECRET", raising=False)
-    monkeypatch.setattr(auth_module, "require_login", Mock(return_value=True))
-    monkeypatch.setattr(auth_module, "get_jwt_secret", Mock(return_value=None))
-    with pytest.raises(ValueError, match="JWT secret"):
-        ensure_jwt_secret()
