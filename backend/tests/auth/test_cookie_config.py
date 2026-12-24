@@ -1,5 +1,7 @@
 """Auth cookie Secure modes, OAuth state cookie, and sticky session cookie."""
 
+import importlib
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -79,6 +81,16 @@ def test_cookie_secure_mode_invalid_raises(monkeypatch):
     monkeypatch.setenv("CHAINLIT_COOKIE_SECURE", "sometimes")
     with pytest.raises(ValueError, match="CHAINLIT_COOKIE_SECURE"):
         _cookie_secure_mode()
+
+
+def test_invalid_cookie_secure_mode_fails_at_import(monkeypatch):
+    monkeypatch.setenv("CHAINLIT_COOKIE_SECURE", "sometimes")
+    try:
+        with pytest.raises(ValueError, match="CHAINLIT_COOKIE_SECURE"):
+            importlib.reload(cookie_module)
+    finally:
+        monkeypatch.delenv("CHAINLIT_COOKIE_SECURE", raising=False)
+        importlib.reload(cookie_module)
 
 
 # ── _secure_for_request auto/explicit behaviour ────────────────────────────

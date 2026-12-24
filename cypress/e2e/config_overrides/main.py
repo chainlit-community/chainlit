@@ -10,7 +10,7 @@ from chainlit.config import (
     UISettings,
 )
 
-os.environ["CHAINLIT_AUTH_SECRET"] = "SUPER_SECRET"  # nosec B105
+os.environ["CHAINLIT_AUTH_SECRET"] = "cypress-test-secret-0123456789abcdef0123456789abcdef"  # nosec B105
 
 starters = [
     cl.Starter(

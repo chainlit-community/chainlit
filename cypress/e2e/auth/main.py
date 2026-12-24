@@ -8,7 +8,7 @@ from chainlit.auth import create_jwt
 from chainlit.server import _authenticate_user, app
 from chainlit.user import User
 
-os.environ["CHAINLIT_AUTH_SECRET"] = "SUPER_SECRET"  # nosec B105
+os.environ["CHAINLIT_AUTH_SECRET"] = "cypress-test-secret-0123456789abcdef0123456789abcdef"  # nosec B105
 os.environ["CHAINLIT_CUSTOM_AUTH"] = "true"
 
 

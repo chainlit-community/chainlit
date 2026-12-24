@@ -52,6 +52,10 @@ def _cookie_secure_mode() -> Literal["true", "false", "auto"]:
     )
 
 
+# Fail at startup, like CHAINLIT_COOKIE_SAMESITE above, rather than on the
+# first login or OAuth request.
+_cookie_secure_mode()
+
 if _cookie_root_path := os.environ.get("CHAINLIT_ROOT_PATH", None):
     _cookie_path = _cookie_root_path
 else:

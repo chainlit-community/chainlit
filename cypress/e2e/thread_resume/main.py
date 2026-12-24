@@ -16,7 +16,7 @@ from chainlit.types import (
 )
 from chainlit.utils import utc_now
 
-os.environ["CHAINLIT_AUTH_SECRET"] = "SUPER_SECRET"  # nosec B105
+os.environ["CHAINLIT_AUTH_SECRET"] = "cypress-test-secret-0123456789abcdef0123456789abcdef"  # nosec B105
 
 now = utc_now()
 
