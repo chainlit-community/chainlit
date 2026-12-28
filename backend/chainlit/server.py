@@ -649,7 +649,7 @@ async def oauth_login(provider_id: str, request: Request):
         url=f"{provider.authorize_url}?{params}",
     )
 
-    set_oauth_state_cookie(response, random)
+    set_oauth_state_cookie(request, response, random)
 
     return response
 
@@ -708,7 +708,7 @@ async def oauth_callback(
 
     response = await _authenticate_user(request, user, redirect_to_callback=True)
 
-    clear_oauth_state_cookie(response)
+    clear_oauth_state_cookie(request, response)
 
     return response
 
@@ -767,7 +767,7 @@ async def oauth_azure_hf_callback(
 
     response = await _authenticate_user(request, user, redirect_to_callback=True)
 
-    clear_oauth_state_cookie(response)
+    clear_oauth_state_cookie(request, response)
 
     return response
 
